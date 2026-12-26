@@ -1175,10 +1175,13 @@ public class MainActivity extends Activity {
         final float[] gravity = new float[3], geomagnetic = new float[3];
         boolean haveAccel = false, haveMag = false, accurate = true, registered = false;
         TextView statusView;
+        android.graphics.drawable.Drawable kaaba;
 
         CompassView(Context ctx, double qibla) {
             super(ctx);
             this.qibla = qibla;
+            if (Build.VERSION.SDK_INT >= 21) kaaba = getResources().getDrawable(R.drawable.ic_kaaba, null);
+            else kaaba = getResources().getDrawable(R.drawable.ic_kaaba);
             sm = (SensorManager) ctx.getSystemService(SENSOR_SERVICE);
             if (sm != null) {
                 rotVec = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
@@ -1273,28 +1276,32 @@ public class MainActivity extends Activity {
             paint.setStyle(Paint.Style.FILL);
             paint.setTextSize(dp(18));
             paint.setTextAlign(Paint.Align.CENTER);
-            String[] dirs = {"ش", "ق", "ج", "غ"};
+            String[] dirs = {"شمال", "شرق", "جنوب", "غرب"};
+            paint.setTextSize(dp(13));
             for (int i = 0; i < 4; i++) {
                 double ang = Math.toRadians(i * 90 - azimuth);
-                float x = cx + (float) (Math.sin(ang) * (radius - dp(20)));
-                float y = cy - (float) (Math.cos(ang) * (radius - dp(20))) + dp(6);
-                paint.setTypeface(face(true));
+                float x = cx + (float) (Math.sin(ang) * (radius - dp(22)));
+                float y = cy - (float) (Math.cos(ang) * (radius - dp(22))) + dp(5);
+                paint.setTypeface(face(i == 0));
                 paint.setColor(i == 0 ? GREEN : MUTED);
                 canvas.drawText(dirs[i], x, y, paint);
             }
             double rel = Math.toRadians(qibla - azimuth);
-            float qx = cx + (float) (Math.sin(rel) * (radius - dp(46)));
-            float qy = cy - (float) (Math.cos(rel) * (radius - dp(46)));
-            paint.setColor(GREEN);
+            float qx = cx + (float) (Math.sin(rel) * (radius - dp(52)));
+            float qy = cy - (float) (Math.cos(rel) * (radius - dp(52)));
+            paint.setColor(HAIR);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(3));
+            paint.setStrokeWidth(dp(2));
             canvas.drawLine(cx, cy, qx, qy, paint);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(qx, qy, dp(16), paint);
-            paint.setColor(Color.WHITE);
-            canvas.drawRect(qx - dp(7), qy - dp(8), qx + dp(7), qy + dp(8), paint);
-            paint.setColor(GREEN);
-            canvas.drawRect(qx - dp(7), qy - dp(2), qx + dp(7), qy + dp(1), paint);
+            if (kaaba != null) {
+                int size = dp(40);
+                canvas.save();
+                canvas.rotate((float) (qibla - azimuth), qx, qy);
+                kaaba.setBounds(Math.round(qx - size / 2f), Math.round(qy - size / 2f - dp(4)),
+                        Math.round(qx + size / 2f), Math.round(qy + size / 2f - dp(4)));
+                kaaba.draw(canvas);
+                canvas.restore();
+            }
             paint.setColor(INK);
             paint.setStyle(Paint.Style.FILL);
             canvas.drawCircle(cx, cy, dp(6), paint);
