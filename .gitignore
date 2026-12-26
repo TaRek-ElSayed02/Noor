@@ -1,0 +1,7 @@
+*.keystore
+RELEASE-KEY-README.txt
+noor.apk
+build/
+app/build/
+.gradle/
+local.properties
