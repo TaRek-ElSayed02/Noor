@@ -1157,62 +1157,150 @@ public class MainActivity extends Activity {
         c.addView(hint);
         body.addView(c);
 
-        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
-        Sensor accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-        Sensor magnet = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
-        if (accel == null || magnet == null) {
+        if (!compass.available()) {
             hint.setText("جهازك لا يحتوي بوصلة. زاوية القبلة من الشمال هي " + Math.round(bearing) + " درجة.");
         } else {
-            float[] gravity = new float[3]; float[] geomagnetic = new float[3];
-            boolean[] have = {false, false};
-            compassListener = new SensorEventListener() {
-                public void onSensorChanged(SensorEvent e) {
-                    if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) { System.arraycopy(e.values, 0, gravity, 0, 3); have[0] = true; }
-                    if (e.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) { System.arraycopy(e.values, 0, geomagnetic, 0, 3); have[1] = true; }
-                    if (have[0] && have[1]) {
-                        float[] r = new float[9]; float[] orientation = new float[3];
-                        if (SensorManager.getRotationMatrix(r, null, gravity, geomagnetic)) {
-                            SensorManager.getOrientation(r, orientation);
-                            compass.setAzimuth((Math.toDegrees(orientation[0]) + 360) % 360);
-                        }
-                    }
-                }
-                public void onAccuracyChanged(Sensor s, int accuracy) {}
-            };
-            sensorManager.registerListener(compassListener, accel, SensorManager.SENSOR_DELAY_UI);
-            sensorManager.registerListener(compassListener, magnet, SensorManager.SENSOR_DELAY_UI);
+            compass.setStatusView(hint);
         }
         return scroll(page);
     }
 
-    class CompassView extends View {
-        final double qibla; double azimuth = 0;
+    class CompassView extends View implements SensorEventListener {
+        final double qibla;
+        double azimuth = 0;
+        double smooth = -1;
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        CompassView(Context ctx, double qibla) { super(ctx); this.qibla = qibla; }
-        void setAzimuth(double a) { azimuth = a; invalidate(); }
+        SensorManager sm;
+        Sensor rotVec, accel, mag;
+        final float[] gravity = new float[3], geomagnetic = new float[3];
+        boolean haveAccel = false, haveMag = false, accurate = true, registered = false;
+        TextView statusView;
+
+        CompassView(Context ctx, double qibla) {
+            super(ctx);
+            this.qibla = qibla;
+            sm = (SensorManager) ctx.getSystemService(SENSOR_SERVICE);
+            if (sm != null) {
+                rotVec = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+                accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                mag = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+            }
+        }
+
+        boolean available() { return rotVec != null || (accel != null && mag != null); }
+        void setStatusView(TextView v) { statusView = v; updateStatus(); }
+
+        void updateStatus() {
+            if (statusView == null) return;
+            if (!accurate) statusView.setText("البوصلة غير معايَرة — حرّك الهاتف على شكل رقم 8");
+            else statusView.setText("حرّك الهاتف على شكل رقم 8 لمعايرة البوصلة إن احتجت");
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (sm == null || registered) return;
+            if (rotVec != null) {
+                registered = sm.registerListener(this, rotVec, SensorManager.SENSOR_DELAY_GAME);
+            } else if (accel != null && mag != null) {
+                sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_GAME);
+                sm.registerListener(this, mag, SensorManager.SENSOR_DELAY_GAME);
+                registered = true;
+            }
+            postDelayed(() -> {
+                if (smooth < 0 && statusView != null)
+                    statusView.setText("لم تصل قراءات من حساس البوصلة بعد — قرّب الهاتف من نافذة أو أعد فتح الشاشة");
+            }, 3000);
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            if (sm != null) sm.unregisterListener(this);
+            registered = false;
+        }
+
+        @Override public void onSensorChanged(SensorEvent e) {
+            if (e.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
+                float[] r = new float[9], o = new float[3];
+                SensorManager.getRotationMatrixFromVector(r, e.values);
+                SensorManager.getOrientation(r, o);
+                push((Math.toDegrees(o[0]) + 360) % 360);
+            } else if (e.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+                System.arraycopy(e.values, 0, gravity, 0, 3);
+                haveAccel = true;
+                fromAccelMag();
+            } else if (e.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
+                System.arraycopy(e.values, 0, geomagnetic, 0, 3);
+                haveMag = true;
+                fromAccelMag();
+            }
+        }
+
+        void fromAccelMag() {
+            if (!haveAccel || !haveMag) return;
+            float[] r = new float[9], o = new float[3];
+            if (SensorManager.getRotationMatrix(r, null, gravity, geomagnetic)) {
+                SensorManager.getOrientation(r, o);
+                push((Math.toDegrees(o[0]) + 360) % 360);
+            }
+        }
+
+        void push(double a) {
+            if (smooth < 0) {
+                smooth = a;
+            } else {
+                double d = ((a - smooth + 540) % 360) - 180;
+                smooth = (smooth + d * 0.18 + 360) % 360;
+            }
+            azimuth = smooth;
+            invalidate();
+        }
+
+        @Override public void onAccuracyChanged(Sensor s, int accuracy) {
+            boolean ok = accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_LOW;
+            if (ok != accurate) {
+                accurate = ok;
+                updateStatus();
+            }
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             float cx = getWidth() / 2f, cy = getHeight() / 2f;
             float radius = Math.min(cx, cy) - dp(10);
-            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(3)); paint.setColor(GREEN2);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));
+            paint.setColor(TRACK);
             canvas.drawCircle(cx, cy, radius, paint);
-            paint.setStyle(Paint.Style.FILL); paint.setTextSize(dp(18)); paint.setTextAlign(Paint.Align.CENTER);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextSize(dp(18));
+            paint.setTextAlign(Paint.Align.CENTER);
             String[] dirs = {"ش", "ق", "ج", "غ"};
             for (int i = 0; i < 4; i++) {
                 double ang = Math.toRadians(i * 90 - azimuth);
                 float x = cx + (float) (Math.sin(ang) * (radius - dp(20)));
                 float y = cy - (float) (Math.cos(ang) * (radius - dp(20))) + dp(6);
-                paint.setColor(i == 0 ? Color.RED : MUTED);
+                paint.setTypeface(face(true));
+                paint.setColor(i == 0 ? GREEN : MUTED);
                 canvas.drawText(dirs[i], x, y, paint);
             }
             double rel = Math.toRadians(qibla - azimuth);
-            float qx = cx + (float) (Math.sin(rel) * (radius - dp(42)));
-            float qy = cy - (float) (Math.cos(rel) * (radius - dp(42)));
-            paint.setColor(GOLD); paint.setStrokeWidth(dp(5)); paint.setStyle(Paint.Style.STROKE);
+            float qx = cx + (float) (Math.sin(rel) * (radius - dp(46)));
+            float qy = cy - (float) (Math.cos(rel) * (radius - dp(46)));
+            paint.setColor(GREEN);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(3));
             canvas.drawLine(cx, cy, qx, qy, paint);
-            paint.setStyle(Paint.Style.FILL); paint.setColor(GREEN);
-            canvas.drawRect(qx - dp(13), qy - dp(13), qx + dp(13), qy + dp(13), paint);
-            paint.setColor(GOLD);
-            canvas.drawRect(qx - dp(13), qy - dp(5), qx + dp(13), qy + dp(1), paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(qx, qy, dp(16), paint);
+            paint.setColor(Color.WHITE);
+            canvas.drawRect(qx - dp(7), qy - dp(8), qx + dp(7), qy + dp(8), paint);
+            paint.setColor(GREEN);
+            canvas.drawRect(qx - dp(7), qy - dp(2), qx + dp(7), qy + dp(1), paint);
+            paint.setColor(INK);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(cx, cy, dp(6), paint);
+            paint.setTextSize(dp(12));
+            paint.setColor(MUTED);
+            canvas.drawText(Math.round(azimuth) + "°", cx, cy + dp(28), paint);
         }
     }
 
