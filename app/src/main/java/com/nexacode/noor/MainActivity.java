@@ -182,6 +182,8 @@ public class MainActivity extends Activity {
         TRACK = Color.parseColor(dark ? "#232B29" : "#E9EDEB");
     }
     @Override protected void onDestroy() { super.onDestroy(); stopTicker(); stopCompass(); }
+    @Override protected void onPause() { super.onPause(); if (ticker != null) handler.removeCallbacks(ticker); }
+    @Override protected void onResume() { super.onResume(); if (ticker != null) handler.post(ticker); }
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     double lat() { return prefs.getFloat("lat", 30.0444f); }
     double lng() { return prefs.getFloat("lng", 31.2357f); }
@@ -201,7 +203,14 @@ public class MainActivity extends Activity {
         if (sensorManager != null && compassListener != null) sensorManager.unregisterListener(compassListener);
         compassListener = null;
     }
-    void setPage(View v) {
+    interface Screen { View build(); }
+
+    final java.util.ArrayList<Screen> history = new java.util.ArrayList<>();
+    Screen currentScreen;
+    boolean backVisible = false;
+    CompassView currentCompass;
+
+    void mount(View v) {
         stopTicker(); stopCompass(); content.removeAllViews(); content.addView(v);
         v.setAlpha(0f); v.setTranslationY(dp(14));
         v.animate().alpha(1f).translationY(0f).setDuration(220).start();
@@ -210,6 +219,32 @@ public class MainActivity extends Activity {
             handler.post(pendingTicker);
             pendingTicker = null;
         }
+    }
+
+    void open(Screen s) {
+        if (currentScreen != null) history.add(currentScreen);
+        currentScreen = s;
+        backVisible = !history.isEmpty();
+        mount(s.build());
+    }
+
+    void replaceScreen(Screen s) {
+        currentScreen = s;
+        backVisible = !history.isEmpty();
+        mount(s.build());
+    }
+
+    void goBack() {
+        if (history.isEmpty()) return;
+        currentScreen = history.remove(history.size() - 1);
+        backVisible = !history.isEmpty();
+        mount(currentScreen.build());
+    }
+
+    @Override public void onBackPressed() {
+        if (!history.isEmpty()) { goBack(); return; }
+        if (currentTab != 0) { showTab(0); return; }
+        super.onBackPressed();
     }
     String wirdUnit() {
         String[] units = {"صفحة", "آية", "جزء", "دقيقة"};
@@ -225,13 +260,16 @@ public class MainActivity extends Activity {
             navLabels[i].setTextColor(c);
             navLabels[i].setTypeface(face(i == idx));
         }
+        history.clear();
+        backVisible = false;
         switch (idx) {
-            case 0: setPage(homeView()); break;
-            case 1: setPage(trackerView()); break;
-            case 2: setPage(nawafilView()); break;
-            case 3: setPage(quranHomeView()); break;
-            default: setPage(moreView()); break;
+            case 0: currentScreen = this::homeView; break;
+            case 1: currentScreen = this::trackerView; break;
+            case 2: currentScreen = this::nawafilView; break;
+            case 3: currentScreen = this::quranHomeView; break;
+            default: currentScreen = this::moreView; break;
         }
+        mount(currentScreen.build());
     }    void refresh() { showTab(currentTab); }
 
     // ---------- UI helpers ----------
@@ -281,14 +319,29 @@ public class MainActivity extends Activity {
     }
     LinearLayout header(String title, String subtitle) {
         LinearLayout h = new LinearLayout(this);
-        h.setOrientation(LinearLayout.VERTICAL);
-        h.setPadding(dp(20), dp(16), dp(20), dp(4));
-        h.addView(tv(title, 21, INK, true));
+        h.setOrientation(LinearLayout.HORIZONTAL);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(dp(20), dp(14), dp(20), dp(4));
+        if (backVisible) {
+            ImageView back = new ImageView(this);
+            back.setImageResource(R.drawable.ic_back);
+            back.setColorFilter(INK, PorterDuff.Mode.SRC_IN);
+            back.setBackground(rounded(SOFT, RADIUS));
+            back.setPadding(dp(9), dp(9), dp(9), dp(9));
+            back.setOnClickListener(v -> goBack());
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(38), dp(38));
+            blp.setMarginEnd(dp(12));
+            h.addView(back, blp);
+        }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(tv(title, 21, INK, true));
         if (subtitle != null) {
             TextView sub = tv(subtitle, 12, MUTED, false);
             sub.setPadding(0, dp(3), 0, 0);
-            h.addView(sub);
+            col.addView(sub);
         }
+        h.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
         return h;
     }    LinearLayout pageWithHeader(String title, String subtitle) {
         LinearLayout page = column();
@@ -605,7 +658,7 @@ public class MainActivity extends Activity {
         quick.setLayoutParams(qlp);
         String[] quickLabels = {"المسبحة", "القبلة", "الأذكار"};
         View.OnClickListener[] quickClicks = {
-                v -> setPage(tasbihView()), v -> setPage(qiblaView()), v -> setPage(adhkarListView())};
+                v -> open(() -> tasbihView()), v -> open(() -> qiblaView()), v -> open(() -> adhkarListView())};
         for (int i = 0; i < 3; i++) {
             LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(0, dp(48), 1);
             qp.setMargins(dp(4), 0, dp(4), 0);
@@ -687,7 +740,7 @@ public class MainActivity extends Activity {
             }
             refresh();
         });
-        row.setOnClickListener(v -> setPage(adhkarDetailView(Content.ADHKAR[morning ? 0 : 1], key)));
+        row.setOnClickListener(v -> open(() -> adhkarDetailView(Content.ADHKAR[morning ? 0 : 1], key)));
         return row;
     }
 
@@ -1025,7 +1078,7 @@ public class MainActivity extends Activity {
             LinearLayout c = card();
             c.addView(tv(section.title, 18, GREEN2, true));
             c.addView(tv(section.items.length + " ذكر", 12, MUTED, false));
-            c.setOnClickListener(v -> setPage(adhkarDetailView(section, null)));
+            c.setOnClickListener(v -> open(() -> adhkarDetailView(section, null)));
             body.addView(c);
         }
         return scroll(page);
@@ -1035,7 +1088,7 @@ public class MainActivity extends Activity {
         LinearLayout page = pageWithHeader(section.title, "اضغط على البطاقة بعد كل مرة • المصدر: حصن المسلم");
         LinearLayout body = column(); page.addView(body);
         Button back = ghostBtn("رجوع لقائمة الأذكار");
-        back.setOnClickListener(v -> setPage(adhkarListView()));
+        back.setOnClickListener(v -> open(() -> adhkarListView()));
         LinearLayout backWrap = card(); backWrap.addView(back); body.addView(backWrap);
 
         int[] remaining = adhkarProgress.get(section.title);
@@ -1086,7 +1139,7 @@ public class MainActivity extends Activity {
         Button reset = ghostBtn("تصفير هذا القسم");
         reset.setOnClickListener(v -> {
             for (int i = 0; i < rem.length; i++) rem[i] = section.items[i].count;
-            setPage(adhkarDetailView(section, confirmKey));
+            replaceScreen(() -> adhkarDetailView(section, confirmKey));
         });
         LinearLayout resetWrap = card(); resetWrap.addView(reset); body.addView(resetWrap);
         return scroll(page);
@@ -1201,6 +1254,10 @@ public class MainActivity extends Activity {
 
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
+            registerSensors();
+        }
+
+        void registerSensors() {
             if (sm == null || registered) return;
             if (rotVec != null) {
                 registered = sm.registerListener(this, rotVec, SensorManager.SENSOR_DELAY_GAME);
@@ -1217,6 +1274,15 @@ public class MainActivity extends Activity {
 
         @Override protected void onDetachedFromWindow() {
             super.onDetachedFromWindow();
+            pauseSensors();
+        }
+
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            if (visibility == VISIBLE) registerSensors(); else pauseSensors();
+        }
+
+        void pauseSensors() {
             if (sm != null) sm.unregisterListener(this);
             registered = false;
         }
@@ -1348,7 +1414,7 @@ public class MainActivity extends Activity {
         si.setImageResource(R.drawable.ic_search);
         si.setColorFilter(MUTED, PorterDuff.Mode.SRC_IN);
         search.addView(si, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        search.setOnClickListener(v -> setPage(quranSearchView()));
+        search.setOnClickListener(v -> open(() -> quranSearchView()));
         body.addView(search);
 
         int lastSurah = prefs.getInt("last_surah", 0);
@@ -1369,7 +1435,7 @@ public class MainActivity extends Activity {
             cr.addView(ch);
             cont.addView(cr);
             final int ls = lastSurah;
-            cont.setOnClickListener(v -> setPage(surahView(ls)));
+            cont.setOnClickListener(v -> open(() -> surahView(ls)));
             body.addView(cont);
         }
 
@@ -1381,8 +1447,8 @@ public class MainActivity extends Activity {
         chips.setClipChildren(false);
         chips.setClipToPadding(false);
         View.OnClickListener[] chipClicks = {
-                v -> setPage(ajzaView()), v -> setPage(ahzabView()),
-                v -> setPage(bookmarksView()), v -> setPage(favoritesView())};
+                v -> open(() -> ajzaView()), v -> open(() -> ahzabView()),
+                v -> open(() -> bookmarksView()), v -> open(() -> favoritesView())};
         String[] chipLabels = {"الأجزاء", "الأحزاب", "العلامات", "المفضلة"};
         for (int i = 0; i < 4; i++) {
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(44), 1);
@@ -1404,7 +1470,7 @@ public class MainActivity extends Activity {
             TextView num = tv(String.valueOf(surah), 11, MUTED, false);
             num.setGravity(Gravity.CENTER);
             row.addView(num, new LinearLayout.LayoutParams(dp(24), -2));
-            row.setOnClickListener(v -> setPage(surahView(surah)));
+            row.setOnClickListener(v -> open(() -> surahView(surah)));
             if (i > 0) list.addView(hair());
             list.addView(row);
         }
@@ -1444,7 +1510,7 @@ public class MainActivity extends Activity {
                             prefs.edit().putInt("last_surah", surah).putInt("last_ayah", ayah).apply();
                             toast("حُفظ آخر موضع ✓");
                         }
-                        setPage(surahView(surah));
+                        open(() -> surahView(surah));
                     }).show();
                 return true;
             });
@@ -1454,12 +1520,12 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
         if (surah > 1) {
             Button prev = ghostBtn("السورة السابقة");
-            prev.setOnClickListener(v -> setPage(surahView(surah - 1)));
+            prev.setOnClickListener(v -> open(() -> surahView(surah - 1)));
             row.addView(prev, new LinearLayout.LayoutParams(0, -2, 1));
         }
         if (surah < 114) {
             Button next = primaryBtn("السورة التالية");
-            next.setOnClickListener(v -> setPage(surahView(surah + 1)));
+            next.setOnClickListener(v -> open(() -> surahView(surah + 1)));
             row.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
         }
         navRow.addView(row);
@@ -1501,7 +1567,7 @@ public class MainActivity extends Activity {
                         LinearLayout c = card();
                         c.addView(tv("سورة " + Content.SURAHS[s] + " — آية " + (a + 1), 13, GREEN2, true));
                         c.addView(tv(ayahs.get(a), 17, INK, false));
-                        c.setOnClickListener(view -> setPage(surahView(surah)));
+                        c.setOnClickListener(view -> open(() -> surahView(surah)));
                         results.addView(c);
                     }
                 }
@@ -1530,7 +1596,7 @@ public class MainActivity extends Activity {
             c.addView(tv("🔖 سورة " + Content.SURAHS[m[0] - 1] + " — آية " + m[1], 15, GREEN2, true));
             List<String> ayahs = quran.get(m[0] - 1);
             if (m[1] >= 1 && m[1] <= ayahs.size()) c.addView(tv(ayahs.get(m[1] - 1), 17, INK, false));
-            c.setOnClickListener(v -> setPage(surahView(m[0])));
+            c.setOnClickListener(v -> open(() -> surahView(m[0])));
             body.addView(c);
         }
         return scroll(page);
@@ -1545,7 +1611,7 @@ public class MainActivity extends Activity {
             LinearLayout c = card();
             c.addView(tv("الجزء " + (j + 1), 16, INK, true));
             c.addView(tv("يبدأ من سورة " + Content.SURAHS[surah - 1] + " — آية " + ayah, 12, MUTED, false));
-            c.setOnClickListener(v -> setPage(surahView(surah)));
+            c.setOnClickListener(v -> open(() -> surahView(surah)));
             body.addView(c);
         }
         return scroll(page);
@@ -1560,7 +1626,7 @@ public class MainActivity extends Activity {
             LinearLayout c = card();
             c.addView(tv("الحزب " + (h + 1), 16, INK, true));
             c.addView(tv("يبدأ من سورة " + Content.SURAHS[surah - 1] + " — آية " + ayah, 12, MUTED, false));
-            c.setOnClickListener(v -> setPage(surahView(surah)));
+            c.setOnClickListener(v -> open(() -> surahView(surah)));
             body.addView(c);
         }
         return scroll(page);
@@ -1585,7 +1651,7 @@ public class MainActivity extends Activity {
             c.addView(tv("⭐ سورة " + Content.SURAHS[surah - 1] + " — آية " + ayah, 15, GREEN2, true));
             List<String> ayahs = quran.get(surah - 1);
             if (ayah >= 1 && ayah <= ayahs.size()) c.addView(tv(ayahs.get(ayah - 1), 18, INK, false));
-            c.setOnClickListener(v -> setPage(surahView(surah)));
+            c.setOnClickListener(v -> open(() -> surahView(surah)));
             body.addView(c);
         }
         return scroll(page);
@@ -1685,7 +1751,7 @@ public class MainActivity extends Activity {
             dv.setGravity(Gravity.CENTER);
             if (isToday) dv.setBackground(rounded(GREEN, 20));
             else if (hasPoints) dv.setBackground(rounded(SOFT, 20));
-            dv.setOnClickListener(v -> setPage(reviewView(dateKey)));
+            dv.setOnClickListener(v -> open(() -> reviewView(dateKey)));
             LinearLayout.LayoutParams dvp = new LinearLayout.LayoutParams(0, dp(34), 1);
             dvp.setMargins(dp(1), dp(1), dp(1), dp(1));
             weekRow.addView(dv, dvp);
@@ -1705,7 +1771,7 @@ public class MainActivity extends Activity {
             pv.setGravity(Gravity.END);
             row.addView(pv, new LinearLayout.LayoutParams(0, -2, 1));
             final String d = date;
-            row.setOnClickListener(v -> setPage(reviewView(d)));
+            row.setOnClickListener(v -> open(() -> reviewView(d)));
             history.addView(hair());
             history.addView(row);
         }
@@ -1814,7 +1880,7 @@ public class MainActivity extends Activity {
         msg.addView(tv(text, 15, INK, false));
         body.addView(msg);
         Button back = ghostBtn("رجوع للإحصائيات");
-        back.setOnClickListener(v -> setPage(statsView()));
+        back.setOnClickListener(v -> open(() -> statsView()));
         LinearLayout wrap = card(); wrap.addView(back); body.addView(wrap);
         return scroll(page);
     }
@@ -1841,15 +1907,15 @@ public class MainActivity extends Activity {
             c.addView(tv(items[i][1], 12, MUTED, false));
             c.setOnClickListener(v -> {
                 switch (idx) {
-                    case 0: setPage(adhkarListView()); break;
-                    case 1: setPage(tasbihView()); break;
-                    case 2: setPage(qiblaView()); break;
-                    case 3: setPage(namesView()); break;
-                    case 4: setPage(duasView()); break;
-                    case 5: setPage(statsView()); break;
-                    case 6: setPage(achievementsView()); break;
-                    case 7: setPage(reviewView(Db.dayKeyOffset(-1))); break;
-                    default: setPage(settingsView()); break;
+                    case 0: open(() -> adhkarListView()); break;
+                    case 1: open(() -> tasbihView()); break;
+                    case 2: open(() -> qiblaView()); break;
+                    case 3: open(() -> namesView()); break;
+                    case 4: open(() -> duasView()); break;
+                    case 5: open(() -> statsView()); break;
+                    case 6: open(() -> achievementsView()); break;
+                    case 7: open(() -> reviewView(Db.dayKeyOffset(-1))); break;
+                    default: open(() -> settingsView()); break;
                 }
             });
             body.addView(c);
