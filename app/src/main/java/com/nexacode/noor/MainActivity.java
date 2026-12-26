@@ -302,10 +302,12 @@ public class MainActivity extends Activity {
         b.setTypeface(face(true));
         b.setAllCaps(false);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(rounded(GREEN, 11));
-        b.setPadding(dp(14), dp(6), dp(14), dp(6));
-        b.setMinimumHeight(dp(40));
+        b.setBackground(rounded(GREEN, RADIUS));
+        b.setPadding(dp(16), dp(6), dp(16), dp(6));
+        b.setMinimumHeight(dp(BTN_H));
         b.setMinimumWidth(0);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return b;
     }    Button ghostBtn(String text) {
         Button b = new Button(this);
@@ -313,18 +315,25 @@ public class MainActivity extends Activity {
         b.setTypeface(face(true));
         b.setAllCaps(false);
         b.setGravity(Gravity.CENTER);
-        b.setBackground(rounded(SOFT, 11));
-        b.setPadding(dp(12), dp(6), dp(12), dp(6));
-        b.setMinimumHeight(dp(40));
+        b.setBackground(rounded(SOFT, RADIUS));
+        b.setPadding(dp(16), dp(6), dp(16), dp(6));
+        b.setMinimumHeight(dp(BTN_H));
         b.setMinimumWidth(0);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return b;
     }
 
+    static final int CHIP_H = 36, BTN_H = 42, RADIUS = 12;
+
     TextView pill(String text, boolean solid) {
-        TextView t = tv(text, 11.5f, solid ? Color.WHITE : GREEN, true);
-        t.setBackground(rounded(solid ? GREEN : SOFT, 10));
-        t.setPadding(dp(10), dp(5), dp(10), dp(5));
+        TextView t = tv(text, 12, solid ? Color.WHITE : GREEN, true);
+        t.setBackground(rounded(solid ? GREEN : SOFT, RADIUS));
+        t.setPadding(dp(14), 0, dp(14), 0);
         t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(CHIP_H)));
         return t;
     }
 
@@ -353,12 +362,13 @@ public class MainActivity extends Activity {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setGravity(Gravity.CENTER);
-        GradientDrawable bg = rounded(CARD, 14);
+        GradientDrawable bg = rounded(CARD, RADIUS);
         bg.setStroke(dp(1), HAIR);
         t.setBackground(bg);
         TextView lbl = tv(label, 12.5f, INK, false);
         lbl.setGravity(Gravity.CENTER);
         lbl.setSingleLine(true);
+        lbl.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.addView(lbl);
         t.setOnClickListener(l);
         return t;
@@ -484,7 +494,7 @@ public class MainActivity extends Activity {
         final TextView nextIn = pill("", true);
         LinearLayout bot = rowWrap();
         bot.setPadding(0, dp(10), 0, 0);
-        bot.addView(nextIn, new LinearLayout.LayoutParams(-2, -2));
+        bot.addView(nextIn, new LinearLayout.LayoutParams(-2, dp(CHIP_H)));
         TextView sunrise = tv("الشروق " + PrayerTimes.format(times[1]), 12, MUTED, false);
         sunrise.setGravity(Gravity.END);
         bot.addView(sunrise, new LinearLayout.LayoutParams(0, -2, 1));
@@ -791,7 +801,7 @@ public class MainActivity extends Activity {
         minus.setOnClickListener(v -> { setQuranPages(Math.max(0, db.getLog(Db.today(), "quran_pages", "pages") - 1)); refresh(); });
         plus.setOnClickListener(v -> { setQuranPages(db.getLog(Db.today(), "quran_pages", "pages") + 1); refresh(); });
         plus5.setOnClickListener(v -> { setQuranPages(db.getLog(Db.today(), "quran_pages", "pages") + 5); refresh(); });
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, dp(38), 1);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, dp(CHIP_H), 1);
         plp.setMargins(dp(4), 0, dp(4), 0);
         btns.addView(minus, plp);
         btns.addView(plus, plp);
@@ -856,14 +866,17 @@ public class MainActivity extends Activity {
             row.setPadding(0, dp(10), 0, dp(10));
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            col.addView(tv(Content.EXTRA_DHIKR[i], 14, INK, true));
+            TextView dname = tv(Content.EXTRA_DHIKR[i], 14, INK, true);
+            dname.setSingleLine(true);
+            dname.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(dname);
             col.addView(tv(count + " / " + dgoal + (count >= dgoal ? " ✓" : ""), 12, count >= dgoal ? GREEN : MUTED, false));
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             TextView tap = pill("+10", false);
             tap.setOnClickListener(v -> { addDhikr(idx, 10); refresh(); });
             TextView one = pill("اذكر", true);
             one.setOnClickListener(v -> { addDhikr(idx, 1); refresh(); });
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, dp(34));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, dp(CHIP_H));
             tlp.setMarginStart(dp(6));
             row.addView(tap, tlp);
             row.addView(one, tlp);
@@ -891,7 +904,10 @@ public class MainActivity extends Activity {
         } else {
             meta = PrayerTimes.format(times[i]) + "  ·  +" + pts("prayer", 20) + " نقطة";
         }
-        col.addView(tv(meta, 12, MUTED, false));
+        TextView metaTv = tv(meta, 12, MUTED, false);
+        metaTv.setSingleLine(true);
+        metaTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(metaTv);
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
         if (done) {
             TextView jam = pill(jamaah ? "جماعة ✓" : "جماعة", jamaah);
@@ -906,13 +922,13 @@ public class MainActivity extends Activity {
                 }
                 refresh();
             });
-            LinearLayout.LayoutParams jlp = new LinearLayout.LayoutParams(-2, -2);
+            LinearLayout.LayoutParams jlp = new LinearLayout.LayoutParams(-2, dp(CHIP_H));
             jlp.setMarginEnd(dp(10));
             row.addView(jam, jlp);
         }
         if (isNext && !done) {
             TextView nx = pill("التالية", false);
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, dp(CHIP_H));
             nlp.setMarginEnd(dp(8));
             row.addView(nx, nlp);
         }
