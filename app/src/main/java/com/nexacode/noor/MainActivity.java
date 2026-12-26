@@ -1051,6 +1051,11 @@ public class MainActivity extends Activity {
             LinearLayout c = card();
             c.addView(tv(d.text, 17, INK, false));
             if (!d.virtue.isEmpty()) c.addView(tv(d.virtue, 12, MUTED, false));
+            if (!d.ref.isEmpty()) {
+                TextView refTv = tv(d.ref, 11, MUTED, false);
+                refTv.setPadding(0, dp(4), 0, 0);
+                c.addView(refTv);
+            }
             TextView counter = tv("", 15, GREEN2, true);
             Runnable refreshCard = () -> {
                 counter.setText(rem[idx] > 0 ? "المتبقي: " + rem[idx] + " من " + d.count : "✓ تم بحمد الله");
