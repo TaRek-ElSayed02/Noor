@@ -291,8 +291,8 @@ public class MainActivity extends Activity {
         b.setGravity(Gravity.CENTER);
         b.setBackground(rounded(GREEN, 11));
         b.setPadding(dp(14), dp(6), dp(14), dp(6));
-        b.setMinHeight(dp(40)); b.setMinimumHeight(dp(40));
-        b.setMinWidth(0); b.setMinimumWidth(0);
+        b.setMinimumHeight(dp(40));
+        b.setMinimumWidth(0);
         return b;
     }    Button ghostBtn(String text) {
         Button b = new Button(this);
@@ -302,8 +302,8 @@ public class MainActivity extends Activity {
         b.setGravity(Gravity.CENTER);
         b.setBackground(rounded(SOFT, 11));
         b.setPadding(dp(12), dp(6), dp(12), dp(6));
-        b.setMinHeight(dp(40)); b.setMinimumHeight(dp(40));
-        b.setMinWidth(0); b.setMinimumWidth(0);
+        b.setMinimumHeight(dp(40));
+        b.setMinimumWidth(0);
         return b;
     }
 
