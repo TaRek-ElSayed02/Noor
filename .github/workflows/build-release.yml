@@ -24,6 +24,13 @@ jobs:
         with:
           name: noor-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish preview release (design-c)
+        if: github.ref == 'refs/heads/design-c'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk noor-design-c.apk
+          gh release create design-c-preview noor-design-c.apk --prerelease --title "معاينة تصميم C — نُور 4.1" --notes "نسخة معاينة لتصميم C على فرع design-c. ليست إصداراً نهائياً وليست على main. التصميم الجديد: خلفية بيضاء، كروت ناعمة، لون واحد، خط IBM Plex Sans Arabic." || gh release upload design-c-preview noor-design-c.apk --clobber
       - name: Publish release
         if: github.ref == 'refs/heads/main'
         env:
