@@ -608,7 +608,7 @@ public class MainActivity extends Activity {
         double[] today = timesFor(now);
         double nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE) + now.get(Calendar.SECOND) / 60.0;
         int idx = -1;
-        for (int i = 0; i < 6; i++) if (today[i] > nowMin) { idx = i; break; }
+        for (int i = 0; i < 6; i++) { if (i == 1) continue; if (today[i] > nowMin) { idx = i; break; } }
         double[] src = today;
         boolean tomorrow = false;
         double remain;
@@ -632,7 +632,7 @@ public class MainActivity extends Activity {
     int nextPrayerIndex(double[] times) {
         Calendar now = Calendar.getInstance();
         double nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-        for (int i = 0; i < 6; i++) if (times[i] > nowMin) return i;
+        for (int i = 0; i < 6; i++) { if (i == 1) continue; if (times[i] > nowMin) return i; }
         return 0;
     }
 
