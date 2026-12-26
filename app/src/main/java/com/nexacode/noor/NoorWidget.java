@@ -30,7 +30,7 @@ public class NoorWidget extends AppWidgetProvider {
             views.setTextViewText(R.id.widget_next,
                     PrayerTimes.NAMES_AR[next] + "  " + PrayerTimes.format(times[next]));
             views.setTextViewText(R.id.widget_points,
-                    "نقاط اليوم: " + points + "  •  الصلوات: " + prayers + "/5");
+                    "نقاط اليوم: " + points + "  •  الصلوات: " + prayers + " من 5");
             Intent open = new Intent(context, MainActivity.class);
             PendingIntent pi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE);
             views.setOnClickPendingIntent(R.id.widget_root, pi);

@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
     FrameLayout content;
     LinearLayout nav;
     Handler handler = new Handler();
-    Runnable ticker;
+    Runnable ticker, pendingTicker;
     SensorManager sensorManager;
     SensorEventListener compassListener;
     final Map<String, int[]> adhkarProgress = new HashMap<>();
@@ -197,6 +197,11 @@ public class MainActivity extends Activity {
         stopTicker(); stopCompass(); content.removeAllViews(); content.addView(v);
         v.setAlpha(0f); v.setTranslationY(dp(14));
         v.animate().alpha(1f).translationY(0f).setDuration(220).start();
+        if (pendingTicker != null) {
+            ticker = pendingTicker;
+            handler.post(pendingTicker);
+            pendingTicker = null;
+        }
     }
     String wirdUnit() {
         String[] units = {"صفحة", "آية", "جزء", "دقيقة"};
@@ -327,7 +332,7 @@ public class MainActivity extends Activity {
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
         d.setColor(done ? GREEN : Color.TRANSPARENT);
-        d.setStroke(dp(2), done ? GREEN : HAIR);
+        d.setStroke(dp(2), done ? GREEN : MUTED);
         t.setBackground(d);
         t.setText(done ? "✓" : "");
         t.setTextColor(Color.WHITE);
@@ -378,6 +383,7 @@ public class MainActivity extends Activity {
     String hijriDate() {
         try {
             IslamicCalendar ic = new IslamicCalendar();
+            ic.setCalculationType(IslamicCalendar.CalculationType.ISLAMIC_UMALQURA);
             String[] months = {"محرم","صفر","ربيع الأول","ربيع الآخر","جمادى الأولى","جمادى الآخرة","رجب","شعبان","رمضان","شوال","ذو القعدة","ذو الحجة"};
             return ic.get(Calendar.DAY_OF_MONTH) + " " + months[ic.get(Calendar.MONTH)] + " " + ic.get(Calendar.YEAR) + " هـ";
         } catch (Exception e) { return ""; }
@@ -491,7 +497,17 @@ public class MainActivity extends Activity {
             TextView tm = tv(PrayerTimes.format(times[i]), 12.5f, active ? GREEN : MUTED, active);
             tm.setPadding(0, dp(3), 0, dp(4));
             cell.addView(tm);
-            cell.addView(tv(done ? "✓" : "·", 12, done ? GREEN : MUTED, true));
+            TextView mark = checkDot(done);
+            if (active && !done) {
+                GradientDrawable ring = new GradientDrawable();
+                ring.setShape(GradientDrawable.OVAL);
+                ring.setColor(Color.TRANSPARENT);
+                ring.setStroke(dp(2), GREEN);
+                mark.setBackground(ring);
+            }
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(18), dp(18));
+            mlp.gravity = Gravity.CENTER_HORIZONTAL;
+            cell.addView(mark, mlp);
             cell.setOnClickListener(v -> { togglePrayer(idx); refresh(); });
             strip.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
@@ -518,7 +534,9 @@ public class MainActivity extends Activity {
         float wratio = goal <= 0 ? 0 : Math.min(1f, (float) pages / goal);
         LinearLayout c2 = cardFlat();
         c2.addView(tv("الورد القرآني", 12, MUTED, false));
-        c2.addView(tv(pages + " / " + goal, 22, INK, true));
+        TextView pair2 = tv(pages + " / " + goal, 22, INK, true);
+        pair2.setTextDirection(View.TEXT_DIRECTION_LTR);
+        c2.addView(pair2);
         BarView b2 = new BarView(this, wratio);
         LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-1, dp(6));
         blp2.topMargin = dp(10);
@@ -576,28 +594,39 @@ public class MainActivity extends Activity {
 
         Runnable update = new Runnable() {
             @Override public void run() {
-                Calendar now = Calendar.getInstance();
-                double[] t = timesFor(now);
-                double nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE) + now.get(Calendar.SECOND) / 60.0;
-                int idx = -1;
-                for (int i = 0; i < 6; i++) if (t[i] > nowMin) { idx = i; break; }
-                double remain;
-                if (idx == -1) {
-                    Calendar tomorrow = (Calendar) now.clone();
-                    tomorrow.add(Calendar.DAY_OF_MONTH, 1);
-                    remain = (24 * 60 - nowMin) + timesFor(tomorrow)[0];
-                    idx = 0;
-                } else remain = t[idx] - nowMin;
-                nextName.setText(PrayerTimes.NAMES_AR[idx]);
-                nextTime.setText(PrayerTimes.format(t[idx]));
-                long mins = Math.max(0, Math.round(remain));
-                nextIn.setText(mins >= 60 ? "بعد " + (mins / 60) + " س " + (mins % 60) + " د" : "بعد " + mins + " دقيقة");
+                fillNextPrayer(nextName, nextTime, nextIn);
                 handler.postDelayed(this, 20000);
             }
         };
-        ticker = update;
-        handler.post(update);
+        fillNextPrayer(nextName, nextTime, nextIn);
+        pendingTicker = update;
         return scroll(page);
+    }
+
+    void fillNextPrayer(TextView name, TextView time, TextView in) {
+        Calendar now = Calendar.getInstance();
+        double[] today = timesFor(now);
+        double nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE) + now.get(Calendar.SECOND) / 60.0;
+        int idx = -1;
+        for (int i = 0; i < 6; i++) if (today[i] > nowMin) { idx = i; break; }
+        double[] src = today;
+        boolean tomorrow = false;
+        double remain;
+        if (idx == -1) {
+            Calendar tm = (Calendar) now.clone();
+            tm.add(Calendar.DAY_OF_MONTH, 1);
+            src = timesFor(tm);
+            idx = 0;
+            tomorrow = true;
+            remain = (24 * 60 - nowMin) + src[0];
+        } else {
+            remain = today[idx] - nowMin;
+        }
+        name.setText(PrayerTimes.NAMES_AR[idx]);
+        time.setText(PrayerTimes.format(src[idx]));
+        long mins = Math.max(0, Math.round(remain));
+        String span = mins >= 60 ? (mins / 60) + " س " + (mins % 60) + " د" : mins + " دقيقة";
+        in.setText(tomorrow ? "غداً · بعد " + span : "بعد " + span);
     }
 
     int nextPrayerIndex(double[] times) {
@@ -730,6 +759,7 @@ public class MainActivity extends Activity {
         LinearLayout wrow = rowWrap();
         wrow.setPadding(0, dp(10), 0, 0);
         TextView wval = tv(pages + " / " + goal, 20, INK, true);
+        wval.setTextDirection(View.TEXT_DIRECTION_LTR);
         wrow.addView(wval, new LinearLayout.LayoutParams(0, -2, 1));
         wird.addView(wrow);
         BarView wb = new BarView(this, goal <= 0 ? 0 : Math.min(1f, (float) pages / goal));
@@ -835,7 +865,8 @@ public class MainActivity extends Activity {
         row.setPadding(0, dp(11), 0, dp(11));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(tv(PrayerTimes.NAMES_AR[i], 15, INK, true));
+        boolean isNext = i == nextPrayerIndex(times);
+        col.addView(tv(PrayerTimes.NAMES_AR[i], 15, isNext && !done ? GREEN : INK, true));
         String meta;
         if (done) {
             long ts = db.getLogTs(today, "prayer", PRAYER_KEYS[i]);
@@ -863,8 +894,14 @@ public class MainActivity extends Activity {
             jlp.setMarginEnd(dp(10));
             row.addView(jam, jlp);
         }
+        if (isNext && !done) {
+            TextView nx = pill("التالية", false);
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
+            nlp.setMarginEnd(dp(8));
+            row.addView(nx, nlp);
+        }
         TextView dot = checkDot(done);
-        row.addView(dot, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        row.addView(dot, new LinearLayout.LayoutParams(dp(28), dp(28)));
         row.setOnClickListener(v -> { togglePrayer(i); refresh(); });
         return row;
     }
@@ -1525,7 +1562,7 @@ public class MainActivity extends Activity {
             LinearLayout row = rowWrap();
             row.setPadding(0, dp(10), 0, dp(10));
             row.addView(tv(date + (offset == 0 ? "  اليوم" : offset == -1 ? "  أمس" : ""), 13, INK, offset == 0), new LinearLayout.LayoutParams(0, -2, 1));
-            TextView pv = tv(db.pointsOn(date) + " نقطة · " + db.countLogs(date, "prayer") + "/5", 12, MUTED, false);
+            TextView pv = tv(db.pointsOn(date) + " نقطة · " + db.countLogs(date, "prayer") + " من 5", 12, MUTED, false);
             pv.setGravity(Gravity.END);
             row.addView(pv, new LinearLayout.LayoutParams(0, -2, 1));
             final String d = date;
@@ -1621,7 +1658,7 @@ public class MainActivity extends Activity {
         LinearLayout body = column(); page.addView(body);
         LinearLayout c = card();
         int prayers = db.countLogs(date, "prayer");
-        c.addView(tv("🕌 الصلوات: " + prayers + "/5", 16, INK, false));
+        c.addView(tv("🕌 الصلوات: " + prayers + " من 5", 16, INK, false));
         c.addView(tv("🌅 أذكار الصباح: " + (db.getLog(date, "adhkar", "morning") > 0 ? "مكتملة ✓" : "غير مسجلة"), 15, INK, false));
         c.addView(tv("🌇 أذكار المساء: " + (db.getLog(date, "adhkar", "evening") > 0 ? "مكتملة ✓" : "غير مسجلة"), 15, INK, false));
         int pages = db.getLog(date, "quran_pages", "pages");
