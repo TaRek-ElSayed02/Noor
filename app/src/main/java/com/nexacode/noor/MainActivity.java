@@ -144,17 +144,25 @@ public class MainActivity extends Activity {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
-            item.setGravity(Gravity.CENTER);
+            item.setGravity(Gravity.CENTER_HORIZONTAL);
             item.setPadding(0, dp(8), 0, dp(6));
             ImageView ic = new ImageView(this);
             ic.setImageResource(TAB_ICONS[i]);
-            item.addView(ic, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            ic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            ilp.gravity = Gravity.CENTER_HORIZONTAL;
+            item.addView(ic, ilp);
             TextView lb = new TextView(this);
             lb.setText(TAB_LABELS[i]);
-            lb.setTextSize(10.5f);
+            lb.setTextSize(10f);
             lb.setTypeface(face(false));
-            lb.setPadding(0, dp(3), 0, 0);
-            item.addView(lb);
+            lb.setSingleLine(true);
+            lb.setGravity(Gravity.CENTER);
+            lb.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(-2, -2);
+            llp.gravity = Gravity.CENTER_HORIZONTAL;
+            llp.topMargin = dp(5);
+            item.addView(lb, llp);
             item.setOnClickListener(v -> showTab(idx));
             nav.addView(item, new LinearLayout.LayoutParams(0, -1, 1));
             navItems[i] = item; navIcons[i] = ic; navLabels[i] = lb;
@@ -345,10 +353,13 @@ public class MainActivity extends Activity {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(rounded(CARD, 14));
-        t.setPadding(0, dp(15), 0, dp(15));
-        t.setElevation(dp(1));
-        t.addView(tv(label, 13, INK, false));
+        GradientDrawable bg = rounded(CARD, 14);
+        bg.setStroke(dp(1), HAIR);
+        t.setBackground(bg);
+        TextView lbl = tv(label, 12.5f, INK, false);
+        lbl.setGravity(Gravity.CENTER);
+        lbl.setSingleLine(true);
+        t.addView(lbl);
         t.setOnClickListener(l);
         return t;
     }
@@ -582,9 +593,14 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(-1, -2);
         qlp.setMargins(dp(12), dp(6), dp(12), dp(6));
         quick.setLayoutParams(qlp);
-        quick.addView(tile("المسبحة", v -> setPage(tasbihView())), new LinearLayout.LayoutParams(0, -2, 1));
-        quick.addView(tile("القبلة", v -> setPage(qiblaView())), new LinearLayout.LayoutParams(0, -2, 1));
-        quick.addView(tile("الأذكار", v -> setPage(adhkarListView())), new LinearLayout.LayoutParams(0, -2, 1));
+        String[] quickLabels = {"المسبحة", "القبلة", "الأذكار"};
+        View.OnClickListener[] quickClicks = {
+                v -> setPage(tasbihView()), v -> setPage(qiblaView()), v -> setPage(adhkarListView())};
+        for (int i = 0; i < 3; i++) {
+            LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            qp.setMargins(dp(4), 0, dp(4), 0);
+            quick.addView(tile(quickLabels[i], quickClicks[i]), qp);
+        }
         body.addView(quick);
 
         TextView foot = tv("نُور · صدقة جارية — بلا إعلانات وبلا إنترنت", 11, MUTED, false);
@@ -1246,10 +1262,17 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
         clp.setMargins(dp(12), dp(6), dp(12), dp(6));
         chips.setLayoutParams(clp);
-        chips.addView(tile("الأجزاء", v -> setPage(ajzaView())), new LinearLayout.LayoutParams(0, -2, 1));
-        chips.addView(tile("الأحزاب", v -> setPage(ahzabView())), new LinearLayout.LayoutParams(0, -2, 1));
-        chips.addView(tile("العلامات", v -> setPage(bookmarksView())), new LinearLayout.LayoutParams(0, -2, 1));
-        chips.addView(tile("المفضلة", v -> setPage(favoritesView())), new LinearLayout.LayoutParams(0, -2, 1));
+        chips.setClipChildren(false);
+        chips.setClipToPadding(false);
+        View.OnClickListener[] chipClicks = {
+                v -> setPage(ajzaView()), v -> setPage(ahzabView()),
+                v -> setPage(bookmarksView()), v -> setPage(favoritesView())};
+        String[] chipLabels = {"الأجزاء", "الأحزاب", "العلامات", "المفضلة"};
+        for (int i = 0; i < 4; i++) {
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(44), 1);
+            cp.setMargins(dp(4), 0, dp(4), 0);
+            chips.addView(tile(chipLabels[i], chipClicks[i]), cp);
+        }
         body.addView(chips);
 
         LinearLayout list = card();
