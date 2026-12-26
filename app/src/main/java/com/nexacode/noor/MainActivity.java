@@ -9,6 +9,8 @@ import android.database.Cursor;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -32,6 +34,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -60,7 +63,13 @@ import java.util.Map;
  * قرآن وأذكار، إحصائيات وحصاد يوم. أوفلاين بالكامل، بلا إنترنت وبلا حسابات.
  */
 public class MainActivity extends Activity {
-    int GREEN, GREEN2, GOLD, BG, CARD, INK, MUTED;
+    int GREEN, GREEN2, GOLD, BG, CARD, INK, MUTED, HAIR, SOFT, TRACK;
+    Typeface FACE, AMIRI;
+    LinearLayout[] navItems = new LinearLayout[5];
+    ImageView[] navIcons = new ImageView[5];
+    TextView[] navLabels = new TextView[5];
+    static final String[] TAB_LABELS = {"الرئيسية", "عباداتي", "نوافلي", "القرآن", "المزيد"};
+    static final int[] TAB_ICONS = {R.drawable.ic_nav_home, R.drawable.ic_nav_check, R.drawable.ic_nav_moon, R.drawable.ic_nav_book, R.drawable.ic_nav_more};
     SharedPreferences prefs;
     Db db;
     FrameLayout content;
@@ -77,46 +86,93 @@ public class MainActivity extends Activity {
     static final int[] TRACKED = {0, 2, 3, 4, 5};
 
     @Override protected void onCreate(Bundle saved) {
-        super.onCreate(saved);
         prefs = getSharedPreferences("noor", MODE_PRIVATE);
+        setTheme(isDark() ? R.style.AppThemeDark : R.style.AppTheme);
+        super.onCreate(saved);
         db = new Db(this);
         applyPalette();
+        if (Build.VERSION.SDK_INT >= 26) {
+            try { FACE = getResources().getFont(R.font.plex); } catch (Exception ignored) {}
+            try { AMIRI = getResources().getFont(R.font.amiri); } catch (Exception ignored) {}
+        }
+        applyWindowTheme();
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setBackgroundColor(BG);
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        View hairline = new View(this);
+        hairline.setBackgroundColor(HAIR);
+        root.addView(hairline, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
         nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(GREEN);
-        root.addView(nav, new LinearLayout.LayoutParams(-1, dp(72)));
+        nav.setBackgroundColor(CARD);
+        root.addView(nav, new LinearLayout.LayoutParams(-1, dp(62)));
+        buildNav();
         setContentView(root);
-        String[] tabs = {"🕌\nالرئيسية", "✅\nعباداتي", "🌙\nنوافلي", "📖\nالقرآن", "✨\nالمزيد"};
-        for (int i = 0; i < tabs.length; i++) {
-            final int idx = i;
-            Button b = new Button(this);
-            b.setText(tabs[i]); b.setTextSize(13);
-            b.setBackgroundColor(Color.TRANSPARENT);
-            b.setOnClickListener(v -> showTab(idx));
-            nav.addView(b, new LinearLayout.LayoutParams(0, -1, 1));
-        }
         showTab(0);
         PrayerScheduler.scheduleAll(this);
         checkAchievements(false);
     }
 
-    void applyPalette() {
-        boolean dark = prefs.getBoolean("dark", true);
-        GREEN = Color.parseColor(dark ? "#042019" : "#07332A");
-        GREEN2 = Color.parseColor(dark ? "#2E9E74" : "#0E5C46");
-        GOLD = Color.parseColor("#D4AF37");
-        BG = Color.parseColor(dark ? "#06231B" : "#F7F2E7");
-        CARD = Color.parseColor(dark ? "#0C3B2E" : "#FFFFFF");
-        INK = Color.parseColor(dark ? "#F6F0E2" : "#1C2A24");
-        MUTED = Color.parseColor(dark ? "#A8BEB2" : "#6B7A70");
+    boolean isDark() { return prefs.getBoolean("dark", false); }
+
+    Typeface face(boolean bold) {
+        if (FACE == null) return bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+        return Typeface.create(FACE, bold ? Typeface.BOLD : Typeface.NORMAL);
+    }
+    Typeface amiri() { return AMIRI == null ? Typeface.SERIF : AMIRI; }
+
+    void applyWindowTheme() {
+        getWindow().setBackgroundDrawable(new ColorDrawable(BG));
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(CARD);
+        if (Build.VERSION.SDK_INT >= 23) {
+            View decor = getWindow().getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            if (isDark()) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            decor.setSystemUiVisibility(flags);
+        }
     }
 
+    void buildNav() {
+        nav.removeAllViews();
+        for (int i = 0; i < 5; i++) {
+            final int idx = i;
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(0, dp(8), 0, dp(6));
+            ImageView ic = new ImageView(this);
+            ic.setImageResource(TAB_ICONS[i]);
+            item.addView(ic, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            TextView lb = new TextView(this);
+            lb.setText(TAB_LABELS[i]);
+            lb.setTextSize(10.5f);
+            lb.setTypeface(face(false));
+            lb.setPadding(0, dp(3), 0, 0);
+            item.addView(lb);
+            item.setOnClickListener(v -> showTab(idx));
+            nav.addView(item, new LinearLayout.LayoutParams(0, -1, 1));
+            navItems[i] = item; navIcons[i] = ic; navLabels[i] = lb;
+        }
+    }
+    void applyPalette() {
+        boolean dark = isDark();
+        GREEN = Color.parseColor(dark ? "#3FBF9B" : "#0E7C66");
+        GREEN2 = GREEN;
+        GOLD = GREEN;
+        BG = Color.parseColor(dark ? "#0B0F0E" : "#FAFAFA");
+        CARD = Color.parseColor(dark ? "#161B1A" : "#FFFFFF");
+        INK = Color.parseColor(dark ? "#F2F4F3" : "#17191B");
+        MUTED = Color.parseColor(dark ? "#98A29E" : "#6E7478");
+        HAIR = Color.parseColor(dark ? "#242B29" : "#ECEEED");
+        SOFT = Color.parseColor(dark ? "#17302A" : "#E7F2EE");
+        TRACK = Color.parseColor(dark ? "#232B29" : "#E9EDEB");
+    }
     @Override protected void onDestroy() { super.onDestroy(); stopTicker(); stopCompass(); }
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     double lat() { return prefs.getFloat("lat", 30.0444f); }
@@ -149,10 +205,12 @@ public class MainActivity extends Activity {
 
     void showTab(int idx) {
         currentTab = idx;
-        for (int i = 0; i < nav.getChildCount(); i++) {
-            Button b = (Button) nav.getChildAt(i);
-            b.setTextColor(i == idx ? GOLD : Color.WHITE);
-            b.setTypeface(null, i == idx ? Typeface.BOLD : Typeface.NORMAL);
+        for (int i = 0; i < navItems.length; i++) {
+            if (navItems[i] == null) continue;
+            int c = (i == idx) ? GREEN : MUTED;
+            navIcons[i].setColorFilter(c, PorterDuff.Mode.SRC_IN);
+            navLabels[i].setTextColor(c);
+            navLabels[i].setTypeface(face(i == idx));
         }
         switch (idx) {
             case 0: setPage(homeView()); break;
@@ -161,18 +219,16 @@ public class MainActivity extends Activity {
             case 3: setPage(quranHomeView()); break;
             default: setPage(moreView()); break;
         }
-    }
-    void refresh() { showTab(currentTab); }
+    }    void refresh() { showTab(currentTab); }
 
     // ---------- UI helpers ----------
     TextView tv(String text, float size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(text); t.setTextSize(size); t.setTextColor(color);
-        if (bold) t.setTypeface(null, Typeface.BOLD);
-        t.setLineSpacing(0, 1.3f);
+        t.setTypeface(face(bold));
+        t.setLineSpacing(0, 1.35f);
         return t;
-    }
-    GradientDrawable rounded(int color, int radius) {
+    }    GradientDrawable rounded(int color, int radius) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color); d.setCornerRadius(dp(radius));
         return d;
@@ -186,17 +242,19 @@ public class MainActivity extends Activity {
     LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cardBg = rounded(CARD, 24);
-        cardBg.setStroke(dp(1), Color.argb(90, 212, 175, 55));
-        c.setBackground(cardBg);
-        c.setPadding(dp(18), dp(16), dp(18), dp(16));
+        c.setBackground(rounded(CARD, 18));
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(dp(16), dp(8), dp(16), dp(8));
+        lp.setMargins(dp(16), dp(6), dp(16), dp(6));
         c.setLayoutParams(lp);
-        c.setElevation(dp(4));
+        c.setElevation(dp(2));
         return c;
     }
-    ScrollView scroll(LinearLayout inner) {
+    LinearLayout cardFlat() {
+        LinearLayout c = card();
+        c.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        return c;
+    }    ScrollView scroll(LinearLayout inner) {
         ScrollView s = new ScrollView(this);
         s.setFillViewport(true);
         s.addView(inner);
@@ -211,15 +269,15 @@ public class MainActivity extends Activity {
     LinearLayout header(String title, String subtitle) {
         LinearLayout h = new LinearLayout(this);
         h.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable hg = gradient(GREEN, GREEN2, 0);
-        hg.setCornerRadii(new float[]{0,0,0,0,dp(28),dp(28),dp(28),dp(28)});
-        h.setBackground(hg);
-        h.setPadding(dp(20), dp(22), dp(20), dp(24));
-        h.addView(tv(title, 27, Color.WHITE, true));
-        if (subtitle != null) h.addView(tv(subtitle, 13, Color.parseColor("#D8E6DC"), false));
+        h.setPadding(dp(20), dp(16), dp(20), dp(4));
+        h.addView(tv(title, 21, INK, true));
+        if (subtitle != null) {
+            TextView sub = tv(subtitle, 12, MUTED, false);
+            sub.setPadding(0, dp(3), 0, 0);
+            h.addView(sub);
+        }
         return h;
-    }
-    LinearLayout pageWithHeader(String title, String subtitle) {
+    }    LinearLayout pageWithHeader(String title, String subtitle) {
         LinearLayout page = column();
         page.setPadding(0, 0, 0, dp(16));
         page.addView(header(title, subtitle));
@@ -227,20 +285,91 @@ public class MainActivity extends Activity {
     }
     Button primaryBtn(String text) {
         Button b = new Button(this);
-        b.setText(text); b.setTextColor(Color.parseColor("#042019"));
-        b.setTypeface(null, Typeface.BOLD);
-        b.setBackground(gradient(Color.parseColor("#E8C766"), GOLD, 16));
-        b.setPadding(dp(16), dp(12), dp(16), dp(12));
+        b.setText(text); b.setTextSize(13); b.setTextColor(Color.WHITE);
+        b.setTypeface(face(true));
+        b.setAllCaps(false);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(rounded(GREEN, 11));
+        b.setPadding(dp(14), dp(6), dp(14), dp(6));
+        b.setMinHeight(dp(40)); b.setMinimumHeight(dp(40));
+        b.setMinWidth(0); b.setMinimumWidth(0);
         return b;
-    }
-    Button ghostBtn(String text) {
+    }    Button ghostBtn(String text) {
         Button b = new Button(this);
-        b.setText(text); b.setTextColor(prefs.getBoolean("dark", true) ? Color.parseColor("#F0D68C") : GREEN2);
-        b.setBackground(rounded(Color.parseColor(prefs.getBoolean("dark", true) ? "#124534" : "#EAF1E2"), 16));
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setText(text); b.setTextSize(13); b.setTextColor(GREEN);
+        b.setTypeface(face(true));
+        b.setAllCaps(false);
+        b.setGravity(Gravity.CENTER);
+        b.setBackground(rounded(SOFT, 11));
+        b.setPadding(dp(12), dp(6), dp(12), dp(6));
+        b.setMinHeight(dp(40)); b.setMinimumHeight(dp(40));
+        b.setMinWidth(0); b.setMinimumWidth(0);
         return b;
     }
-    void vibrate(long ms) {
+
+    TextView pill(String text, boolean solid) {
+        TextView t = tv(text, 11.5f, solid ? Color.WHITE : GREEN, true);
+        t.setBackground(rounded(solid ? GREEN : SOFT, 10));
+        t.setPadding(dp(10), dp(5), dp(10), dp(5));
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    View hair() {
+        View v = new View(this);
+        v.setBackgroundColor(HAIR);
+        v.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        return v;
+    }
+
+    TextView checkDot(boolean done) {
+        TextView t = new TextView(this);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(done ? GREEN : Color.TRANSPARENT);
+        d.setStroke(dp(2), done ? GREEN : HAIR);
+        t.setBackground(d);
+        t.setText(done ? "✓" : "");
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(12);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    LinearLayout tile(String label, View.OnClickListener l) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(rounded(CARD, 14));
+        t.setPadding(0, dp(15), 0, dp(15));
+        t.setElevation(dp(1));
+        t.addView(tv(label, 13, INK, false));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    LinearLayout rowWrap() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        return r;
+    }
+
+    class BarView extends View {
+        float frac;
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        BarView(Context ctx, float frac) { super(ctx); this.frac = frac; }
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            paint.setColor(TRACK);
+            canvas.drawRoundRect(new RectF(0, 0, w, h), h / 2f, h / 2f, paint);
+            float fw = Math.max(0f, Math.min(1f, frac)) * w;
+            if (fw > 0) {
+                paint.setColor(GREEN);
+                canvas.drawRoundRect(new RectF(0, 0, Math.max(fw, h), h), h / 2f, h / 2f, paint);
+            }
+        }
+    }    void vibrate(long ms) {
         Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
         if (v != null) v.vibrate(ms);
     }
@@ -307,132 +436,204 @@ public class MainActivity extends Activity {
 
     // ---------- home dashboard ----------
     View homeView() {
-        LinearLayout page = pageWithHeader("نُور", gregDate() + "  •  " + hijriDate() + "  •  " + city());
-        LinearLayout body = column(); page.addView(body);
-        String today = Db.today();
+        LinearLayout page = column();
+        page.addView(header("السلام عليكم", gregDate() + "  •  " + hijriDate()));
+        LinearLayout body = column();
+        body.setPadding(0, dp(2), 0, dp(10));
+        page.addView(body);
+        final String today = Db.today();
+        final double[] times = timesFor(Calendar.getInstance());
+        int nextIdx = nextPrayerIndex(times);
 
-        LinearLayout welcome = card();
-        welcome.addView(tv("السلام عليكم ورحمة الله", 17, GREEN2, true));
-        welcome.addView(tv("«وَقُل رَّبِّ زِدْنِي عِلْمًا» — يوم جديد وفرصة جديدة للقرب من الله.", 13, MUTED, false));
-        body.addView(welcome);
+        // ---- next prayer ----
+        LinearLayout next = card();
+        next.setPadding(dp(18), dp(15), dp(18), dp(15));
+        LinearLayout top = rowWrap();
+        top.addView(tv("الصلاة القادمة", 12, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(tv("📍 " + city(), 12, MUTED, false));
+        next.addView(top);
 
-        LinearLayout nextCard = card();
-        GradientDrawable heroBg = gradient(Color.parseColor("#10694E"), Color.parseColor("#07332A"), 24);
-        heroBg.setCornerRadii(new float[]{dp(120),dp(120),dp(120),dp(120),dp(24),dp(24),dp(24),dp(24)});
-        heroBg.setStroke(dp(1), GOLD);
-        nextCard.setBackground(heroBg);
-        nextCard.setPadding(dp(24), dp(34), dp(24), dp(24));
-        nextCard.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView nextName = tv("", 28, Color.WHITE, true);
-        TextView nextIn = tv("", 15, GOLD, true);
-        nextCard.addView(tv("الصلاة القادمة", 12, Color.parseColor("#D8E6DC"), false));
-        nextCard.addView(nextName); nextCard.addView(nextIn);
-        body.addView(nextCard);
+        final TextView nextName = tv("", 18, INK, true);
+        final TextView nextTime = tv("", 29, INK, true);
+        LinearLayout nameRow = rowWrap();
+        LinearLayout nameCol = new LinearLayout(this);
+        nameCol.setOrientation(LinearLayout.VERTICAL);
+        nameCol.addView(nextName);
+        nameCol.addView(tv("مواقيت " + method().nameAr, 11, MUTED, false));
+        nameRow.addView(nameCol, new LinearLayout.LayoutParams(0, -2, 1));
+        nameRow.addView(nextTime);
+        next.addView(nameRow);
 
-        // progress + points + level
-        LinearLayout prog = card();
-        prog.setOrientation(LinearLayout.HORIZONTAL);
-        prog.setGravity(Gravity.CENTER_VERTICAL);
-        float ratio = dayProgressRatio(today);
-        RingView ring = new RingView(this, ratio, Math.round(ratio * 100) + "%");
-        prog.addView(ring, new LinearLayout.LayoutParams(dp(96), dp(96)));
-        LinearLayout progText = new LinearLayout(this);
-        progText.setOrientation(LinearLayout.VERTICAL);
-        progText.setPadding(dp(14), 0, 0, 0);
-        progText.addView(tv("إنجاز اليوم", 14, MUTED, false));
-        progText.addView(tv(db.pointsOn(today) + " نقطة اليوم", 20, GREEN2, true));
-        progText.addView(tv("المستوى: " + levelName() + "  •  الإجمالي: " + db.totalPoints(), 13, MUTED, false));
-        String lastAch = db.lastAchievement();
-        if (lastAch != null) {
-            for (String[] a : Content.ACHIEVEMENTS)
-                if (a[0].equals(lastAch)) progText.addView(tv("آخر إنجاز: 🏆 " + a[1], 13, GOLD, true));
-        }
-        prog.addView(progText, new LinearLayout.LayoutParams(0, -2, 1));
-        body.addView(prog);
+        final TextView nextIn = pill("", true);
+        LinearLayout bot = rowWrap();
+        bot.setPadding(0, dp(10), 0, 0);
+        bot.addView(nextIn, new LinearLayout.LayoutParams(-2, -2));
+        TextView sunrise = tv("الشروق " + PrayerTimes.format(times[1]), 12, MUTED, false);
+        sunrise.setGravity(Gravity.END);
+        bot.addView(sunrise, new LinearLayout.LayoutParams(0, -2, 1));
+        next.addView(bot);
+        body.addView(next);
 
-        // prayers today
-        LinearLayout timesCard = card();
-        timesCard.addView(tv("صلوات اليوم", 15, GREEN2, true));
-        double[] times = timesFor(Calendar.getInstance());
+        // ---- five prayers in one row ----
+        LinearLayout strip = card();
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        strip.setPadding(dp(6), dp(6), dp(6), dp(6));
         for (int i : TRACKED) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(5), 0, dp(5));
-            boolean done = db.getLog(today, "prayer", PRAYER_KEYS[i]) > 0;
-            TextView name = tv((done ? "✓ " : "○ ") + PrayerTimes.NAMES_AR[i], 16, done ? GREEN2 : INK, done);
-            TextView time = tv(PrayerTimes.format(times[i]), 14, MUTED, false);
-            time.setGravity(Gravity.END);
-            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(time, new LinearLayout.LayoutParams(0, -2, 1));
             final int idx = i;
-            row.setOnClickListener(v -> { togglePrayer(idx); refresh(); });
-            timesCard.addView(row);
+            boolean done = db.getLog(today, "prayer", PRAYER_KEYS[i]) > 0;
+            boolean active = i == nextIdx;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            cell.setPadding(0, dp(9), 0, dp(9));
+            if (active) cell.setBackground(rounded(SOFT, 13));
+            cell.addView(tv(PrayerTimes.NAMES_AR[i], 12, active ? GREEN : INK, active));
+            TextView tm = tv(PrayerTimes.format(times[i]), 12.5f, active ? GREEN : MUTED, active);
+            tm.setPadding(0, dp(3), 0, dp(4));
+            cell.addView(tm);
+            cell.addView(tv(done ? "✓" : "·", 12, done ? GREEN : MUTED, true));
+            cell.setOnClickListener(v -> { togglePrayer(idx); refresh(); });
+            strip.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        timesCard.addView(tv("الشروق " + PrayerTimes.format(times[1]) + "  •  اضغط على الصلاة لتسجيلها  •  " + method().nameAr, 11, MUTED, false));
-        body.addView(timesCard);
+        body.addView(strip);
 
-        // summary chips card
-        LinearLayout summary = card();
-        summary.addView(tv("ملخص عباداتك اليوم", 15, GREEN2, true));
+        // ---- two progress cards ----
+        LinearLayout duo = new LinearLayout(this);
+        duo.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams duoLp = new LinearLayout.LayoutParams(-1, -2);
+        duoLp.setMargins(dp(12), dp(4), dp(12), dp(4));
+        duo.setLayoutParams(duoLp);
+
+        float ratio = dayProgressRatio(today);
+        LinearLayout c1 = cardFlat();
+        c1.addView(tv("إنجاز اليوم", 12, MUTED, false));
+        c1.addView(tv(Math.round(ratio * 100) + "%", 22, INK, true));
+        BarView b1 = new BarView(this, ratio);
+        LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(-1, dp(6));
+        blp1.topMargin = dp(10);
+        c1.addView(b1, blp1);
+
         int goal = prefs.getInt("quran_goal", 10);
         int pages = db.getLog(today, "quran_pages", "pages");
-        summary.addView(tv("📖 الورد القرآني: " + pages + " / " + goal + " " + wirdUnit() + "" + (pages >= goal ? " ✓" : ""), 14, INK, false));
-        summary.addView(tv("🌅 أذكار الصباح: " + (db.getLog(today, "adhkar", "morning") > 0 ? "مكتملة ✓" : "لم تكتمل بعد"), 14, INK, false));
-        summary.addView(tv("🌇 أذكار المساء: " + (db.getLog(today, "adhkar", "evening") > 0 ? "مكتملة ✓" : "لم تكتمل بعد"), 14, INK, false));
-        summary.addView(tv("🕌 ركعات النوافل: " + db.sumLogs(today, "nafl") + " ركعة", 14, INK, false));
-        body.addView(summary);
+        float wratio = goal <= 0 ? 0 : Math.min(1f, (float) pages / goal);
+        LinearLayout c2 = cardFlat();
+        c2.addView(tv("الورد القرآني", 12, MUTED, false));
+        c2.addView(tv(pages + " / " + goal, 22, INK, true));
+        BarView b2 = new BarView(this, wratio);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-1, dp(6));
+        blp2.topMargin = dp(10);
+        c2.addView(b2, blp2);
 
-        // quick actions
-        LinearLayout quick = card();
-        quick.addView(tv("إجراءات سريعة", 15, GREEN2, true));
-        LinearLayout qrow1 = new LinearLayout(this); qrow1.setOrientation(LinearLayout.HORIZONTAL);
-        Button b1 = ghostBtn("عباداتي"); b1.setOnClickListener(v -> showTab(1));
-        Button b2 = ghostBtn("الأذكار"); b2.setOnClickListener(v -> setPage(adhkarListView()));
-        Button b3 = ghostBtn("المسبحة"); b3.setOnClickListener(v -> setPage(tasbihView()));
-        qrow1.addView(b1, new LinearLayout.LayoutParams(0, -2, 1));
-        qrow1.addView(b2, new LinearLayout.LayoutParams(0, -2, 1));
-        qrow1.addView(b3, new LinearLayout.LayoutParams(0, -2, 1));
-        quick.addView(qrow1);
-        LinearLayout qrow2 = new LinearLayout(this); qrow2.setOrientation(LinearLayout.HORIZONTAL);
-        Button b4 = ghostBtn("القبلة"); b4.setOnClickListener(v -> setPage(qiblaView()));
-        Button b5 = ghostBtn("حصاد يومك"); b5.setOnClickListener(v -> setPage(reviewView(Db.dayKeyOffset(-1))));
-        Button b6 = ghostBtn("الإحصائيات"); b6.setOnClickListener(v -> setPage(statsView()));
-        qrow2.addView(b4, new LinearLayout.LayoutParams(0, -2, 1));
-        qrow2.addView(b5, new LinearLayout.LayoutParams(0, -2, 1));
-        qrow2.addView(b6, new LinearLayout.LayoutParams(0, -2, 1));
-        quick.addView(qrow2);
+        LinearLayout.LayoutParams half1 = new LinearLayout.LayoutParams(0, -2, 1);
+        half1.setMargins(dp(4), 0, dp(4), 0);
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, -2, 1);
+        half2.setMargins(dp(4), 0, dp(4), 0);
+        duo.addView(c1, half1);
+        duo.addView(c2, half2);
+        c1.setOnClickListener(v -> showTab(1));
+        c2.setOnClickListener(v -> showTab(3));
+        body.addView(duo);
+
+        // ---- hadith of the day ----
+        int dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
+        LinearLayout hadith = card();
+        hadith.addView(tv("حديث اليوم", 12, MUTED, false));
+        TextView quote = new TextView(this);
+        quote.setText("«" + Content.DAILY[dayOfYear % Content.DAILY.length] + "»");
+        quote.setTextSize(15);
+        quote.setTextColor(INK);
+        quote.setTypeface(amiri());
+        quote.setLineSpacing(dp(3), 1.5f);
+        quote.setGravity(Gravity.CENTER);
+        quote.setPadding(0, dp(8), 0, dp(8));
+        hadith.addView(quote);
+        hadith.addView(tv(Content.DUAS[dayOfYear % Content.DUAS.length], 12, MUTED, false));
+        body.addView(hadith);
+
+        // ---- adhkar ----
+        LinearLayout adhkar = card();
+        adhkar.setPadding(dp(16), dp(2), dp(16), dp(2));
+        adhkar.addView(adhkarRow(true, today));
+        adhkar.addView(hair());
+        adhkar.addView(adhkarRow(false, today));
+        body.addView(adhkar);
+
+        // ---- quick tools ----
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(-1, -2);
+        qlp.setMargins(dp(12), dp(6), dp(12), dp(6));
+        quick.setLayoutParams(qlp);
+        quick.addView(tile("المسبحة", v -> setPage(tasbihView())), new LinearLayout.LayoutParams(0, -2, 1));
+        quick.addView(tile("القبلة", v -> setPage(qiblaView())), new LinearLayout.LayoutParams(0, -2, 1));
+        quick.addView(tile("الأذكار", v -> setPage(adhkarListView())), new LinearLayout.LayoutParams(0, -2, 1));
         body.addView(quick);
 
-        int dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
-        LinearLayout daily = card();
-        daily.addView(tv("حديث اليوم", 14, GREEN2, true));
-        daily.addView(tv(Content.DAILY[dayOfYear % Content.DAILY.length], 15, INK, false));
-        daily.addView(tv("دعاء اليوم: " + Content.DUAS[dayOfYear % Content.DUAS.length], 14, MUTED, false));
-        body.addView(daily);
+        TextView foot = tv("نُور · صدقة جارية — بلا إعلانات وبلا إنترنت", 11, MUTED, false);
+        foot.setGravity(Gravity.CENTER);
+        foot.setPadding(0, dp(16), 0, dp(4));
+        body.addView(foot);
 
         Runnable update = new Runnable() {
             @Override public void run() {
                 Calendar now = Calendar.getInstance();
                 double[] t = timesFor(now);
                 double nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE) + now.get(Calendar.SECOND) / 60.0;
-                int nextIdx = -1;
-                for (int i = 0; i < 6; i++) if (t[i] > nowMin) { nextIdx = i; break; }
+                int idx = -1;
+                for (int i = 0; i < 6; i++) if (t[i] > nowMin) { idx = i; break; }
                 double remain;
-                if (nextIdx == -1) {
-                    Calendar tomorrow = (Calendar) now.clone(); tomorrow.add(Calendar.DAY_OF_MONTH, 1);
+                if (idx == -1) {
+                    Calendar tomorrow = (Calendar) now.clone();
+                    tomorrow.add(Calendar.DAY_OF_MONTH, 1);
                     remain = (24 * 60 - nowMin) + timesFor(tomorrow)[0];
-                    nextIdx = 0;
-                } else remain = t[nextIdx] - nowMin;
-                nextName.setText(PrayerTimes.NAMES_AR[nextIdx] + "  " + PrayerTimes.format(t[nextIdx]));
-                long totalSec = Math.round(remain * 60);
-                nextIn.setText(String.format(Locale.US, "متبقي %d:%02d:%02d", totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60));
-                handler.postDelayed(this, 1000);
+                    idx = 0;
+                } else remain = t[idx] - nowMin;
+                nextName.setText(PrayerTimes.NAMES_AR[idx]);
+                nextTime.setText(PrayerTimes.format(t[idx]));
+                long mins = Math.max(0, Math.round(remain));
+                nextIn.setText(mins >= 60 ? "بعد " + (mins / 60) + " س " + (mins % 60) + " د" : "بعد " + mins + " دقيقة");
+                handler.postDelayed(this, 20000);
             }
         };
         ticker = update;
         handler.post(update);
         return scroll(page);
+    }
+
+    int nextPrayerIndex(double[] times) {
+        Calendar now = Calendar.getInstance();
+        double nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        for (int i = 0; i < 6; i++) if (times[i] > nowMin) return i;
+        return 0;
+    }
+
+    View adhkarRow(boolean morning, final String today) {
+        final String key = morning ? "morning" : "evening";
+        boolean done = db.getLog(today, "adhkar", key) > 0;
+        LinearLayout row = rowWrap();
+        row.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(tv(morning ? "أذكار الصباح" : "أذكار المساء", 15, INK, true));
+        col.addView(tv(done ? "مكتملة · +" + pts("adhkar", 10) + " نقطة" : "لم تكتمل بعد", 12, MUTED, false));
+        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+        final TextView dot = checkDot(done);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        dlp.setMarginStart(dp(10));
+        row.addView(dot, dlp);
+        dot.setOnClickListener(v -> {
+            if (db.getLog(today, "adhkar", key) > 0) {
+                db.deleteLog(today, "adhkar", key);
+                db.revoke(today, "adhkar", key);
+            } else {
+                db.setLog(today, "adhkar", key, 1);
+                db.award(today, "adhkar", key, pts("adhkar", 10));
+                afterWorship("تقبل الله ✓ +" + pts("adhkar", 10) + " نقطة");
+            }
+            refresh();
+        });
+        row.setOnClickListener(v -> setPage(adhkarDetailView(Content.ADHKAR[morning ? 0 : 1], key)));
+        return row;
     }
 
     float dayProgressRatio(String date) {
@@ -470,9 +671,9 @@ public class MainActivity extends Activity {
             RectF rect = new RectF(cx - r, cy - r, cx + r, cy + r);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(dp(11));
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setColor(Color.parseColor(prefs.getBoolean("dark", false) ? "#24402F" : "#E4EBDD"));
+            paint.setColor(TRACK);
             canvas.drawArc(rect, 0, 360, false, paint);
-            paint.setColor(GOLD);
+            paint.setColor(GREEN);
             canvas.drawArc(rect, -90, 360 * Math.max(0, Math.min(1, ratio)), false, paint);
             paint.setStyle(Paint.Style.FILL); paint.setColor(GREEN2);
             paint.setTextSize(dp(19)); paint.setTextAlign(Paint.Align.CENTER);
@@ -483,112 +684,77 @@ public class MainActivity extends Activity {
 
     // ---------- daily tracker ----------
     View trackerView() {
-        LinearLayout page = pageWithHeader("عباداتي اليوم", "سجّل عبادتك بضغطة واحدة — النقاط تحفيز على العادة، والقبول عند الله");
-        LinearLayout body = column(); page.addView(body);
-        String today = Db.today();
-        double[] times = timesFor(Calendar.getInstance());
+        LinearLayout page = column();
+        page.addView(header("عباداتي", gregDate() + "  •  " + levelName()));
+        LinearLayout body = column();
+        body.setPadding(0, dp(2), 0, dp(10));
+        page.addView(body);
+        final String today = Db.today();
+        final double[] times = timesFor(Calendar.getInstance());
 
-        LinearLayout head = card();
-        head.addView(tv("نقاط اليوم: " + db.pointsOn(today) + "  •  إنجاز اليوم " + Math.round(dayProgressRatio(today) * 100) + "%", 16, GREEN2, true));
-        body.addView(head);
+        LinearLayout prog = card();
+        LinearLayout prow = rowWrap();
+        prow.addView(tv("إنجاز اليوم", 13, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+        prow.addView(pill(db.pointsOn(today) + " نقطة", false));
+        prog.addView(prow);
+        TextView pct = tv(Math.round(dayProgressRatio(today) * 100) + "%", 20, INK, true);
+        pct.setPadding(0, dp(4), 0, dp(0));
+        prog.addView(pct);
+        BarView pb = new BarView(this, dayProgressRatio(today));
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, dp(6));
+        pblp.topMargin = dp(10);
+        prog.addView(pb, pblp);
+        body.addView(prog);
 
-        for (int i : TRACKED) {
-            final int idx = i;
-            boolean done = db.getLog(today, "prayer", PRAYER_KEYS[i]) > 0;
-            boolean jamaah = db.getLog(today, "prayer_jamaah", PRAYER_KEYS[i]) > 0;
-            LinearLayout c = card();
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.addView(tv(PrayerTimes.NAMES_AR[i] + "  •  " + PrayerTimes.format(times[i]), 17, INK, true));
-            if (done) {
-                long ts = db.getLogTs(today, "prayer", PRAYER_KEYS[i]);
-                String at = new SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(ts));
-                texts.addView(tv("تمّت ✓ سُجلت " + at + (jamaah ? " • في جماعة" : ""), 12, MUTED, false));
-            } else texts.addView(tv("لم تُسجل بعد • +" + pts("prayer", 20) + " نقطة", 12, MUTED, false));
-            row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-            Button btn = done ? ghostBtn("إلغاء") : primaryBtn("تمّت الصلاة");
-            btn.setOnClickListener(v -> { togglePrayer(idx); refresh(); });
-            row.addView(btn);
-            c.addView(row);
-            if (done) {
-                CheckBox cb = new CheckBox(this);
-                cb.setText("صليتها في جماعة (+" + pts("jamaah", 5) + " نقطة إضافية)");
-                cb.setTextColor(INK);
-                cb.setChecked(jamaah);
-                cb.setOnCheckedChangeListener((button, checked) -> {
-                    if (checked) {
-                        db.setLog(today, "prayer_jamaah", PRAYER_KEYS[idx], 1);
-                        db.award(today, "prayer_jamaah", PRAYER_KEYS[idx], pts("jamaah", 5));
-                    } else {
-                        db.deleteLog(today, "prayer_jamaah", PRAYER_KEYS[idx]);
-                        db.revoke(today, "prayer_jamaah", PRAYER_KEYS[idx]);
-                    }
-                    afterWorship(null); refresh();
-                });
-                c.addView(cb);
-            }
-            body.addView(c);
+        LinearLayout prayers = card();
+        prayers.setPadding(dp(16), dp(2), dp(16), dp(2));
+        for (int k = 0; k < TRACKED.length; k++) {
+            if (k > 0) prayers.addView(hair());
+            prayers.addView(prayerRow(TRACKED[k], today, times));
         }
+        body.addView(prayers);
 
-        // adhkar cards
-        for (int s = 0; s < 2; s++) {
-            final boolean morning = s == 0;
-            String key = morning ? "morning" : "evening";
-            boolean done = db.getLog(today, "adhkar", key) > 0;
-            LinearLayout c = card();
-            c.addView(tv(morning ? "🌅 أذكار الصباح" : "🌇 أذكار المساء", 17, INK, true));
-            c.addView(tv(done ? "مكتملة ✓ تقبل الله" : "افتح الأذكار ثم أكّد إتمامها (+" + pts("adhkar", 10) + " نقاط)", 12, MUTED, false));
-            LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
-            Button open = ghostBtn("فتح الأذكار");
-            open.setOnClickListener(v -> setPage(adhkarDetailView(Content.ADHKAR[morning ? 0 : 1], key)));
-            row.addView(open, new LinearLayout.LayoutParams(0, -2, 1));
-            if (!done) {
-                Button confirm = primaryBtn("أتممتها ✓");
-                confirm.setOnClickListener(v -> {
-                    db.setLog(today, "adhkar", key, 1);
-                    db.award(today, "adhkar", key, pts("adhkar", 10));
-                    afterWorship("تقبل الله ✓ +" + pts("adhkar", 10) + " نقاط");
-                    refresh();
-                });
-                row.addView(confirm, new LinearLayout.LayoutParams(0, -2, 1));
-            } else {
-                Button undo = ghostBtn("إلغاء الإتمام");
-                undo.setOnClickListener(v -> {
-                    db.deleteLog(today, "adhkar", key);
-                    db.revoke(today, "adhkar", key);
-                    refresh();
-                });
-                row.addView(undo, new LinearLayout.LayoutParams(0, -2, 1));
-            }
-            c.addView(row);
-            body.addView(c);
-        }
+        LinearLayout adhkar = card();
+        adhkar.setPadding(dp(16), dp(2), dp(16), dp(2));
+        adhkar.addView(adhkarRow(true, today));
+        adhkar.addView(hair());
+        adhkar.addView(adhkarRow(false, today));
+        body.addView(adhkar);
 
-        // quran wird
+        // ---- quran wird ----
+        final int goal = prefs.getInt("quran_goal", 10);
+        final int pages = db.getLog(today, "quran_pages", "pages");
         LinearLayout wird = card();
-        int goal = prefs.getInt("quran_goal", 10);
-        int pages = db.getLog(today, "quran_pages", "pages");
-        wird.addView(tv("📖 الورد القرآني", 17, INK, true));
-        wird.addView(tv("أنجزت " + pages + " من هدف " + goal + " " + wirdUnit() + "" + (pages >= goal ? " — حققت الهدف ✓ +" + pts("quran", 15) : ""), 13, MUTED, false));
-        LinearLayout wrow = new LinearLayout(this); wrow.setOrientation(LinearLayout.HORIZONTAL);
-        Button minus = ghostBtn("−1");
-        minus.setOnClickListener(v -> { setQuranPages(Math.max(0, pages - 1)); refresh(); });
-        Button plus = primaryBtn("+1 " + wirdUnit());
-        plus.setOnClickListener(v -> { setQuranPages(pages + 1); refresh(); });
-        Button plus5 = ghostBtn("+5");
-        plus5.setOnClickListener(v -> { setQuranPages(pages + 5); refresh(); });
-        wrow.addView(minus, new LinearLayout.LayoutParams(0, -2, 1));
-        wrow.addView(plus, new LinearLayout.LayoutParams(0, -2, 1));
-        wrow.addView(plus5, new LinearLayout.LayoutParams(0, -2, 1));
+        wird.addView(tv("الورد القرآني", 15, INK, true));
+        wird.addView(tv("الهدف اليومي " + goal + " " + wirdUnit() + (pages >= goal ? " · حققت الهدف ✓" : ""), 12, MUTED, false));
+        LinearLayout wrow = rowWrap();
+        wrow.setPadding(0, dp(10), 0, 0);
+        TextView wval = tv(pages + " / " + goal, 20, INK, true);
+        wrow.addView(wval, new LinearLayout.LayoutParams(0, -2, 1));
         wird.addView(wrow);
-        LinearLayout grow = new LinearLayout(this); grow.setOrientation(LinearLayout.HORIZONTAL);
-        grow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout unitRow = new LinearLayout(this); unitRow.setOrientation(LinearLayout.HORIZONTAL);
-        unitRow.setGravity(Gravity.CENTER_VERTICAL);
-        unitRow.addView(tv("وحدة الهدف:", 13, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+        BarView wb = new BarView(this, goal <= 0 ? 0 : Math.min(1f, (float) pages / goal));
+        LinearLayout.LayoutParams wblp = new LinearLayout.LayoutParams(-1, dp(6));
+        wblp.topMargin = dp(8);
+        wird.addView(wb, wblp);
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        btns.setPadding(0, dp(12), 0, 0);
+        TextView minus = pill("−1", false);
+        TextView plus = pill("+1", true);
+        TextView plus5 = pill("+5", false);
+        minus.setOnClickListener(v -> { setQuranPages(Math.max(0, db.getLog(Db.today(), "quran_pages", "pages") - 1)); refresh(); });
+        plus.setOnClickListener(v -> { setQuranPages(db.getLog(Db.today(), "quran_pages", "pages") + 1); refresh(); });
+        plus5.setOnClickListener(v -> { setQuranPages(db.getLog(Db.today(), "quran_pages", "pages") + 5); refresh(); });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, dp(38), 1);
+        plp.setMargins(dp(4), 0, dp(4), 0);
+        btns.addView(minus, plp);
+        btns.addView(plus, plp);
+        btns.addView(plus5, plp);
+        wird.addView(btns);
+
+        LinearLayout unitRow = rowWrap();
+        unitRow.setPadding(0, dp(12), 0, 0);
+        unitRow.addView(tv("وحدة الهدف", 12, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
         Spinner unitSpinner = new Spinner(this);
         unitSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"صفحات", "آيات", "أجزاء", "دقائق"}));
@@ -604,47 +770,103 @@ public class MainActivity extends Activity {
         });
         unitRow.addView(unitSpinner);
         wird.addView(unitRow);
-        grow.addView(tv("هدفي اليومي (" + wirdUnit() + "):", 13, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
-        EditText goalInput = new EditText(this);
+
+        LinearLayout goalRow = rowWrap();
+        goalRow.setPadding(0, dp(4), 0, 0);
+        goalRow.addView(tv("هدفي اليومي", 12, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+        final EditText goalInput = new EditText(this);
         goalInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         goalInput.setText(String.valueOf(goal));
         goalInput.setTextColor(INK);
-        grow.addView(goalInput, new LinearLayout.LayoutParams(dp(70), -2));
+        goalInput.setTypeface(face(false));
+        goalInput.setGravity(Gravity.CENTER);
+        goalInput.setBackground(rounded(TRACK, 10));
+        goalRow.addView(goalInput, new LinearLayout.LayoutParams(dp(64), dp(38)));
         Button saveGoal = ghostBtn("حفظ");
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, dp(38));
+        slp.setMarginStart(dp(8));
         saveGoal.setOnClickListener(v -> {
             try {
                 int g = Math.max(1, Integer.parseInt(goalInput.getText().toString().trim()));
                 prefs.edit().putInt("quran_goal", g).apply();
-                setQuranPages(db.getLog(today, "quran_pages", "pages"));
-                toast("حُفظ الهدف"); refresh();
+                setQuranPages(db.getLog(Db.today(), "quran_pages", "pages"));
+                toast("حُفظ الهدف");
+                refresh();
             } catch (Exception e) { toast("أدخل رقماً صحيحاً"); }
         });
-        grow.addView(saveGoal);
-        wird.addView(grow);
+        goalRow.addView(saveGoal, slp);
+        wird.addView(goalRow);
         body.addView(wird);
 
-        // extra dhikr goals
+        // ---- extra dhikr ----
         LinearLayout extra = card();
-        extra.addView(tv("أذكار إضافية — هدف " + prefs.getInt("dhikr_goal", 100) + " لكل ذكر (+" + pts("dhikr", 5) + " نقاط)", 15, GREEN2, true));
+        extra.addView(tv("أذكار إضافية", 15, INK, true));
+        extra.addView(tv("الهدف " + prefs.getInt("dhikr_goal", 100) + " لكل ذكر · +" + pts("dhikr", 5) + " نقاط", 12, MUTED, false));
         for (int i = 0; i < Content.EXTRA_DHIKR.length; i++) {
             final int idx = i;
             int count = db.getLog(today, "dhikr", Content.EXTRA_DHIKR[i]);
             int dgoal = prefs.getInt("dhikr_goal", 100);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(4), 0, dp(4));
-            row.addView(tv(Content.EXTRA_DHIKR[i] + ": " + count + "/" + dgoal + (count >= dgoal ? " ✓" : ""), 14, INK, count >= dgoal),
-                    new LinearLayout.LayoutParams(0, -2, 1));
-            Button tap = ghostBtn("+10");
+            LinearLayout row = rowWrap();
+            row.setPadding(0, dp(10), 0, dp(10));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(tv(Content.EXTRA_DHIKR[i], 14, INK, true));
+            col.addView(tv(count + " / " + dgoal + (count >= dgoal ? " ✓" : ""), 12, count >= dgoal ? GREEN : MUTED, false));
+            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView tap = pill("+10", false);
             tap.setOnClickListener(v -> { addDhikr(idx, 10); refresh(); });
-            Button tap1 = primaryBtn("اذكر");
-            tap1.setOnClickListener(v -> { addDhikr(idx, 1); refresh(); });
-            row.addView(tap); row.addView(tap1);
+            TextView one = pill("اذكر", true);
+            one.setOnClickListener(v -> { addDhikr(idx, 1); refresh(); });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, dp(34));
+            tlp.setMarginStart(dp(6));
+            row.addView(tap, tlp);
+            row.addView(one, tlp);
+            if (i > 0) extra.addView(hair());
             extra.addView(row);
         }
         body.addView(extra);
         return scroll(page);
+    }
+
+    View prayerRow(final int i, final String today, double[] times) {
+        final boolean done = db.getLog(today, "prayer", PRAYER_KEYS[i]) > 0;
+        final boolean jamaah = db.getLog(today, "prayer_jamaah", PRAYER_KEYS[i]) > 0;
+        LinearLayout row = rowWrap();
+        row.setPadding(0, dp(11), 0, dp(11));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(tv(PrayerTimes.NAMES_AR[i], 15, INK, true));
+        String meta;
+        if (done) {
+            long ts = db.getLogTs(today, "prayer", PRAYER_KEYS[i]);
+            String at = new SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(ts));
+            meta = at + "  ·  " + PrayerTimes.format(times[i]) + (jamaah ? "  ·  في جماعة" : "");
+        } else {
+            meta = PrayerTimes.format(times[i]) + "  ·  +" + pts("prayer", 20) + " نقطة";
+        }
+        col.addView(tv(meta, 12, MUTED, false));
+        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+        if (done) {
+            TextView jam = pill(jamaah ? "جماعة ✓" : "جماعة", jamaah);
+            jam.setOnClickListener(v -> {
+                if (db.getLog(today, "prayer_jamaah", PRAYER_KEYS[i]) > 0) {
+                    db.deleteLog(today, "prayer_jamaah", PRAYER_KEYS[i]);
+                    db.revoke(today, "prayer_jamaah", PRAYER_KEYS[i]);
+                } else {
+                    db.setLog(today, "prayer_jamaah", PRAYER_KEYS[i], 1);
+                    db.award(today, "prayer_jamaah", PRAYER_KEYS[i], pts("jamaah", 5));
+                    afterWorship("+" + pts("jamaah", 5) + " نقطة للجماعة");
+                }
+                refresh();
+            });
+            LinearLayout.LayoutParams jlp = new LinearLayout.LayoutParams(-2, -2);
+            jlp.setMarginEnd(dp(10));
+            row.addView(jam, jlp);
+        }
+        TextView dot = checkDot(done);
+        row.addView(dot, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        row.setOnClickListener(v -> { togglePrayer(i); refresh(); });
+        return row;
     }
 
     void setQuranPages(int pages) {
@@ -940,52 +1162,77 @@ public class MainActivity extends Activity {
 
     View quranHomeView() {
         loadQuran();
-        LinearLayout page = pageWithHeader("القرآن الكريم", "النص العثماني من مشروع تنزيل — tanzil.net");
-        LinearLayout body = column(); page.addView(body);
+        LinearLayout page = column();
+        page.addView(header("القرآن الكريم", "النص العثماني · مشروع تنزيل"));
+        LinearLayout body = column();
+        body.setPadding(0, dp(2), 0, dp(10));
+        page.addView(body);
+
+        LinearLayout search = rowWrap();
+        search.setBackground(rounded(TRACK, 12));
+        search.setPadding(dp(14), dp(11), dp(14), dp(11));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.setMargins(dp(16), dp(6), dp(16), dp(6));
+        search.setLayoutParams(slp);
+        search.addView(tv("ابحث في القرآن", 13, MUTED, false), new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView si = new ImageView(this);
+        si.setImageResource(R.drawable.ic_search);
+        si.setColorFilter(MUTED, PorterDuff.Mode.SRC_IN);
+        search.addView(si, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        search.setOnClickListener(v -> setPage(quranSearchView()));
+        body.addView(search);
 
         int lastSurah = prefs.getInt("last_surah", 0);
         if (lastSurah > 0) {
-            LinearLayout last = card();
-            last.addView(tv("آخر موضع قراءة", 13, MUTED, false));
-            last.addView(tv("سورة " + Content.SURAHS[lastSurah - 1] + " — آية " + prefs.getInt("last_ayah", 1), 17, GREEN2, true));
-            last.setOnClickListener(v -> setPage(surahView(lastSurah)));
-            body.addView(last);
+            LinearLayout cont = card();
+            LinearLayout cr = rowWrap();
+            TextView icon = tv("📖", 16, GREEN, false);
+            icon.setBackground(rounded(SOFT, 11));
+            icon.setGravity(Gravity.CENTER);
+            cr.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            LinearLayout cc = new LinearLayout(this);
+            cc.setOrientation(LinearLayout.VERTICAL);
+            cc.setPadding(dp(12), 0, dp(12), 0);
+            cc.addView(tv("متابعة القراءة", 11, MUTED, false));
+            cc.addView(tv("سورة " + Content.SURAHS[lastSurah - 1] + " · الآية " + prefs.getInt("last_ayah", 1), 15, INK, true));
+            cr.addView(cc, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView ch = tv("‹", 20, GREEN, true);
+            cr.addView(ch);
+            cont.addView(cr);
+            final int ls = lastSurah;
+            cont.setOnClickListener(v -> setPage(surahView(ls)));
+            body.addView(cont);
         }
 
-        LinearLayout tools = card();
-        LinearLayout trow = new LinearLayout(this); trow.setOrientation(LinearLayout.HORIZONTAL);
-        Button search = ghostBtn("بحث في القرآن");
-        search.setOnClickListener(v -> setPage(quranSearchView()));
-        Button marks = ghostBtn("العلامات");
-        marks.setOnClickListener(v -> setPage(bookmarksView()));
-        Button ajza = ghostBtn("الأجزاء");
-        ajza.setOnClickListener(v -> setPage(ajzaView()));
-        trow.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
-        trow.addView(marks, new LinearLayout.LayoutParams(0, -2, 1));
-        trow.addView(ajza, new LinearLayout.LayoutParams(0, -2, 1));
-        tools.addView(trow);
-        LinearLayout trow2 = new LinearLayout(this); trow2.setOrientation(LinearLayout.HORIZONTAL);
-        Button ahzab = ghostBtn("الأحزاب");
-        ahzab.setOnClickListener(v -> setPage(ahzabView()));
-        Button favs = ghostBtn("المفضلة ⭐");
-        favs.setOnClickListener(v -> setPage(favoritesView()));
-        trow2.addView(ahzab, new LinearLayout.LayoutParams(0, -2, 1));
-        trow2.addView(favs, new LinearLayout.LayoutParams(0, -2, 1));
-        tools.addView(trow2);
-        body.addView(tools);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+        clp.setMargins(dp(12), dp(6), dp(12), dp(6));
+        chips.setLayoutParams(clp);
+        chips.addView(tile("الأجزاء", v -> setPage(ajzaView())), new LinearLayout.LayoutParams(0, -2, 1));
+        chips.addView(tile("الأحزاب", v -> setPage(ahzabView())), new LinearLayout.LayoutParams(0, -2, 1));
+        chips.addView(tile("العلامات", v -> setPage(bookmarksView())), new LinearLayout.LayoutParams(0, -2, 1));
+        chips.addView(tile("المفضلة", v -> setPage(favoritesView())), new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(chips);
 
+        LinearLayout list = card();
+        list.setPadding(dp(16), dp(2), dp(16), dp(2));
         for (int i = 0; i < 114; i++) {
             final int surah = i + 1;
-            LinearLayout c = card();
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.addView(tv(surah + ". سورة " + Content.SURAHS[i], 16, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
-            row.addView(tv(quran.get(i).size() + " آية", 12, MUTED, false));
-            c.addView(row);
-            c.setOnClickListener(v -> setPage(surahView(surah)));
-            body.addView(c);
+            LinearLayout row = rowWrap();
+            row.setPadding(0, dp(12), 0, dp(12));
+            row.addView(tv(Content.SURAHS[i], 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            TextView count = tv(quran.get(i).size() + " آية", 12, MUTED, false);
+            count.setPadding(dp(10), 0, dp(10), 0);
+            row.addView(count);
+            TextView num = tv(String.valueOf(surah), 11, MUTED, false);
+            num.setGravity(Gravity.CENTER);
+            row.addView(num, new LinearLayout.LayoutParams(dp(24), -2));
+            row.setOnClickListener(v -> setPage(surahView(surah)));
+            if (i > 0) list.addView(hair());
+            list.addView(row);
         }
+        body.addView(list);
         return scroll(page);
     }
 
@@ -1170,86 +1417,150 @@ public class MainActivity extends Activity {
 
     // ---------- stats / achievements / review ----------
     View statsView() {
-        LinearLayout page = pageWithHeader("الإحصائيات", "تقدّمك عبر الأيام — قارن نفسك بنفسك فقط");
-        LinearLayout body = column(); page.addView(body);
+        LinearLayout page = column();
+        page.addView(header("الإحصائيات", "تقدّمك عبر الأيام — قارن نفسك بنفسك فقط"));
+        LinearLayout body = column();
+        body.setPadding(0, dp(2), 0, dp(10));
+        page.addView(body);
         String today = Db.today();
 
-        LinearLayout c = card();
-        c.addView(tv("النقاط", 16, GREEN2, true));
-        c.addView(tv("اليوم: " + db.pointsOn(today)
-                + "  •  آخر 7 أيام: " + db.pointsBetween(Db.dayKeyOffset(-6), today)
-                + "  •  آخر 30 يوماً: " + db.pointsBetween(Db.dayKeyOffset(-29), today)
-                + "  •  الإجمالي: " + db.totalPoints(), 14, INK, false));
-        c.addView(tv("المستوى: " + levelName(), 14, GOLD, true));
-        body.addView(c);
+        LinearLayout trio = card();
+        trio.setOrientation(LinearLayout.HORIZONTAL);
+        trio.setPadding(dp(4), dp(16), dp(4), dp(16));
+        trio.addView(statCol(db.pointsOn(today) + "", "اليوم"), new LinearLayout.LayoutParams(0, -2, 1));
+        trio.addView(statDivider());
+        trio.addView(statCol(db.pointsBetween(Db.dayKeyOffset(-6), today) + "", "آخر 7 أيام"), new LinearLayout.LayoutParams(0, -2, 1));
+        trio.addView(statDivider());
+        trio.addView(statCol(db.totalPoints() + "", "الإجمالي"), new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(trio);
 
         LinearLayout chart = card();
-        chart.addView(tv("نقاط آخر 7 أيام", 15, GREEN2, true));
+        chart.addView(tv("نقاط آخر 7 أيام", 15, INK, true));
         int[] values = new int[7];
         String[] labels = new String[7];
-        String[] dayNames = {"أحد","اثنين","ثلاثاء","أربعاء","خميس","جمعة","سبت"};
+        String[] dayNames = {"أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"};
         for (int i = 0; i < 7; i++) {
             int offset = i - 6;
             values[i] = db.pointsOn(Db.dayKeyOffset(offset));
-            Calendar cal = Calendar.getInstance(); cal.add(Calendar.DAY_OF_MONTH, offset);
+            Calendar cal = Calendar.getInstance();
+            cal.add(Calendar.DAY_OF_MONTH, offset);
             labels[i] = dayNames[cal.get(Calendar.DAY_OF_WEEK) - 1];
         }
-        chart.addView(new BarChartView(this, values, labels), new LinearLayout.LayoutParams(-1, dp(170)));
+        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(-1, dp(160));
+        chlp.topMargin = dp(8);
+        chart.addView(new BarChartView(this, values, labels), chlp);
         body.addView(chart);
 
-        LinearLayout totals = card();
-        totals.addView(tv("إجماليات", 16, GREEN2, true));
-        int prayerDays = countActiveDays();
-        totals.addView(tv("أيام أكملت فيها الصلوات الخمس: " + db.daysWithPrayers(5), 14, INK, false));
-        totals.addView(tv("أيام نشطة (فيها نقاط): " + prayerDays, 14, INK, false));
-        totals.addView(tv("وحدات ورد قرآني منجزة إجمالاً: " + db.totalLogCount("quran_pages"), 14, INK, false));
-        totals.addView(tv("ركعات نوافل إجمالاً: " + db.totalLogCount("nafl"), 14, INK, false));
-        totals.addView(tv("أيام أتممت فيها أذكار الصباح والمساء: " + countAdhkarDays(), 14, INK, false));
-        totals.addView(tv("أيام حققت فيها وردك القرآني: " + countWirdDays(), 14, INK, false));
-        body.addView(totals);
+        LinearLayout rows = card();
+        rows.setPadding(dp(16), dp(2), dp(16), dp(2));
+        rows.addView(statRow("أيام أكملت فيها الصلوات الخمس", db.daysWithPrayers(5) + ""));
+        rows.addView(hair());
+        rows.addView(statRow("أيام نشطة", countActiveDays() + ""));
+        rows.addView(hair());
+        rows.addView(statRow("ركعات النوافل", db.totalLogCount("nafl") + ""));
+        rows.addView(hair());
+        rows.addView(statRow("وحدات الورد المنجزة", db.totalLogCount("quran_pages") + ""));
+        rows.addView(hair());
+        rows.addView(statRow("أيام أتممت فيها الأذكار", countAdhkarDays() + ""));
+        rows.addView(hair());
+        rows.addView(statRow("المستوى", levelName()));
+        body.addView(rows);
 
         LinearLayout calendarCard = card();
         Calendar nowCal = Calendar.getInstance();
-        String[] monthNames = {"يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"};
-        calendarCard.addView(tv("تقويم " + monthNames[nowCal.get(Calendar.MONTH)] + " " + nowCal.get(Calendar.YEAR) + " — اضغط أي يوم", 15, GREEN2, true));
+        String[] monthNames = {"يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"};
+        LinearLayout calHead = rowWrap();
+        calHead.addView(tv("تقويم " + monthNames[nowCal.get(Calendar.MONTH)] + " " + nowCal.get(Calendar.YEAR), 15, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        calHead.addView(tv("اضغط أي يوم", 11, MUTED, false));
+        calendarCard.addView(calHead);
+
+        String[] weekLetters = {"س", "ح", "ن", "ث", "ر", "خ", "ج"};
+        LinearLayout letters = new LinearLayout(this);
+        letters.setOrientation(LinearLayout.HORIZONTAL);
+        letters.setPadding(0, dp(12), 0, dp(2));
+        for (String w : weekLetters) {
+            TextView wv = tv(w, 11, MUTED, false);
+            wv.setGravity(Gravity.CENTER);
+            letters.addView(wv, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        calendarCard.addView(letters);
+
+        int firstDow = nowCal.get(Calendar.DAY_OF_WEEK) - 1;
         int daysInMonth = nowCal.getActualMaximum(Calendar.DAY_OF_MONTH);
-        LinearLayout weekRow = null;
+        LinearLayout weekRow = new LinearLayout(this);
+        weekRow.setOrientation(LinearLayout.HORIZONTAL);
+        weekRow.setPadding(0, dp(2), 0, dp(2));
+        for (int i = 0; i < firstDow; i++) {
+            weekRow.addView(new View(this), new LinearLayout.LayoutParams(0, dp(34), 1));
+        }
         for (int day = 1; day <= daysInMonth; day++) {
-            if ((day - 1) % 7 == 0) {
+            if ((firstDow + day - 1) % 7 == 0 && day > 1) {
+                calendarCard.addView(weekRow);
                 weekRow = new LinearLayout(this);
                 weekRow.setOrientation(LinearLayout.HORIZONTAL);
-                calendarCard.addView(weekRow);
+                weekRow.setPadding(0, dp(2), 0, dp(2));
             }
             Calendar dc = (Calendar) nowCal.clone();
             dc.set(Calendar.DAY_OF_MONTH, day);
-            String dateKey = Db.dayKey(dc);
-            int dayPoints = db.pointsOn(dateKey);
-            Button dayBtn = ghostBtn(day + (dayPoints > 0 ? "\n" + dayPoints : ""));
-            dayBtn.setTextSize(11);
-            if (dateKey.equals(today)) { dayBtn.setBackground(rounded(GOLD, 12)); dayBtn.setTextColor(Color.WHITE); }
-            dayBtn.setOnClickListener(v -> setPage(reviewView(dateKey)));
-            weekRow.addView(dayBtn, new LinearLayout.LayoutParams(0, -2, 1));
+            final String dateKey = Db.dayKey(dc);
+            boolean isToday = dateKey.equals(today);
+            boolean hasPoints = db.pointsOn(dateKey) > 0;
+            TextView dv = tv(String.valueOf(day), 12, isToday ? Color.WHITE : (hasPoints ? INK : MUTED), isToday || hasPoints);
+            dv.setGravity(Gravity.CENTER);
+            if (isToday) dv.setBackground(rounded(GREEN, 20));
+            else if (hasPoints) dv.setBackground(rounded(SOFT, 20));
+            dv.setOnClickListener(v -> setPage(reviewView(dateKey)));
+            LinearLayout.LayoutParams dvp = new LinearLayout.LayoutParams(0, dp(34), 1);
+            dvp.setMargins(dp(1), dp(1), dp(1), dp(1));
+            weekRow.addView(dv, dvp);
         }
+        calendarCard.addView(weekRow);
         body.addView(calendarCard);
 
         LinearLayout history = card();
-        history.addView(tv("سجل آخر 14 يوماً — اضغط لعرض حصاد اليوم", 15, GREEN2, true));
+        history.setPadding(dp(16), dp(2), dp(16), dp(2));
+        history.addView(tv("سجل آخر 14 يوماً", 15, INK, true));
         for (int offset = 0; offset > -14; offset--) {
             String date = Db.dayKeyOffset(offset);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setPadding(0, dp(6), 0, dp(6));
-            row.addView(tv(date + (offset == 0 ? " (اليوم)" : offset == -1 ? " (أمس)" : ""), 14, INK, offset == 0),
-                    new LinearLayout.LayoutParams(0, -2, 1));
-            TextView p = tv(db.pointsOn(date) + " نقطة • " + db.countLogs(date, "prayer") + "/5 صلوات", 13, MUTED, false);
-            p.setGravity(Gravity.END);
-            row.addView(p, new LinearLayout.LayoutParams(0, -2, 1));
+            LinearLayout row = rowWrap();
+            row.setPadding(0, dp(10), 0, dp(10));
+            row.addView(tv(date + (offset == 0 ? "  اليوم" : offset == -1 ? "  أمس" : ""), 13, INK, offset == 0), new LinearLayout.LayoutParams(0, -2, 1));
+            TextView pv = tv(db.pointsOn(date) + " نقطة · " + db.countLogs(date, "prayer") + "/5", 12, MUTED, false);
+            pv.setGravity(Gravity.END);
+            row.addView(pv, new LinearLayout.LayoutParams(0, -2, 1));
             final String d = date;
             row.setOnClickListener(v -> setPage(reviewView(d)));
+            history.addView(hair());
             history.addView(row);
         }
         body.addView(history);
         return scroll(page);
+    }
+
+    View statCol(String value, String label) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER);
+        c.addView(tv(value, 19, INK, true));
+        c.addView(tv(label, 11, MUTED, false));
+        return c;
+    }
+
+    View statDivider() {
+        View v = new View(this);
+        v.setBackgroundColor(HAIR);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(30));
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    View statRow(String label, String value) {
+        LinearLayout row = rowWrap();
+        row.setPadding(0, dp(12), 0, dp(12));
+        row.addView(tv(label, 13, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(tv(value, 13, MUTED, true));
+        return row;
     }
 
     class BarChartView extends View {
@@ -1261,17 +1572,23 @@ public class MainActivity extends Activity {
             for (int v : values) max = Math.max(max, v);
             float w = getWidth(), h = getHeight();
             float slot = w / values.length;
-            float barW = slot * 0.55f;
+            float barW = slot * 0.5f;
             float base = h - dp(24);
             for (int i = 0; i < values.length; i++) {
-                float barH = (base - dp(26)) * values[i] / max;
+                float barH = (base - dp(30)) * values[i] / max;
                 float left = slot * i + (slot - barW) / 2;
-                paint.setColor(i == values.length - 1 ? GOLD : GREEN2);
+                boolean last = i == values.length - 1;
                 paint.setStyle(Paint.Style.FILL);
-                canvas.drawRoundRect(new RectF(left, base - barH, left + barW, base), dp(6), dp(6), paint);
-                paint.setColor(INK); paint.setTextSize(dp(12)); paint.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText(String.valueOf(values[i]), left + barW / 2, base - barH - dp(5), paint);
-                paint.setColor(MUTED); paint.setTextSize(dp(11));
+                paint.setColor(last ? GREEN : TRACK);
+                canvas.drawRoundRect(new RectF(left, base - barH, left + barW, base), dp(7), dp(7), paint);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTypeface(face(true));
+                paint.setColor(last ? GREEN : MUTED);
+                paint.setTextSize(dp(12));
+                canvas.drawText(String.valueOf(values[i]), left + barW / 2, base - barH - dp(7), paint);
+                paint.setTypeface(face(false));
+                paint.setColor(MUTED);
+                paint.setTextSize(dp(11));
                 canvas.drawText(labels[i], left + barW / 2, h - dp(6), paint);
             }
         }
@@ -1414,7 +1731,7 @@ public class MainActivity extends Activity {
         Switch dark = new Switch(this);
         dark.setText("الوضع الليلي");
         dark.setTextColor(INK);
-        dark.setChecked(prefs.getBoolean("dark", false));
+        dark.setChecked(isDark());
         dark.setOnCheckedChangeListener((b, checked) -> {
             prefs.edit().putBoolean("dark", checked).apply();
             recreate();
