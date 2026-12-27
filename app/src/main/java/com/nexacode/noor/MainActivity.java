@@ -2,6 +2,8 @@ package com.nexacode.noor;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -27,6 +29,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Vibrator;
 import android.text.InputType;
+import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -1417,8 +1425,9 @@ public class MainActivity extends Activity {
         search.setOnClickListener(v -> open(() -> quranSearchView()));
         body.addView(search);
 
+        int lastJuz = prefs.getInt("last_juz", 0);
         int lastSurah = prefs.getInt("last_surah", 0);
-        if (lastSurah > 0) {
+        if (lastJuz > 0 || lastSurah > 0) {
             LinearLayout cont = card();
             LinearLayout cr = rowWrap();
             TextView icon = tv("📖", 16, GREEN, false);
@@ -1429,13 +1438,17 @@ public class MainActivity extends Activity {
             cc.setOrientation(LinearLayout.VERTICAL);
             cc.setPadding(dp(12), 0, dp(12), 0);
             cc.addView(tv("متابعة القراءة", 11, MUTED, false));
-            cc.addView(tv("سورة " + Content.SURAHS[lastSurah - 1] + " · الآية " + prefs.getInt("last_ayah", 1), 15, INK, true));
+            if (lastJuz > 0) {
+                cc.addView(tv("الجزء " + ar(lastJuz) + " · صفحة " + ar(pageInJuz(lastJuz, prefs.getInt("last_juz_pct", 0) / 100f)), 15, INK, true));
+            } else {
+                cc.addView(tv("سورة " + Content.SURAHS[lastSurah - 1] + " · الآية " + ar(prefs.getInt("last_ayah", 1)), 15, INK, true));
+            }
             cr.addView(cc, new LinearLayout.LayoutParams(0, -2, 1));
             TextView ch = tv("‹", 20, GREEN, true);
             cr.addView(ch);
             cont.addView(cr);
-            final int ls = lastSurah;
-            cont.setOnClickListener(v -> open(() -> surahView(ls)));
+            final int ls = lastSurah, lj = lastJuz;
+            cont.setOnClickListener(v -> open(() -> lj > 0 ? juzView(lj) : surahView(ls)));
             body.addView(cont);
         }
 
@@ -1533,6 +1546,211 @@ public class MainActivity extends Activity {
         return scroll(page);
     }
 
+    // ---------- mushaf: continuous reading per juz ----------
+    /** 345 -> "٣٤٥" (Arabic-Indic digits, so numbers read like the mushaf). */
+    String ar(int n) {
+        StringBuilder b = new StringBuilder();
+        for (char c : String.valueOf(n).toCharArray())
+            b.append(c >= '0' && c <= '9' ? (char) ('٠' + (c - '0')) : c);
+        return b.toString();
+    }
+
+    /** Updates the page label only when the number actually changes (keeps scrolling cheap). */
+    void updatePageLabel(TextView lbl, int[] shown, int jn, float f) {
+        int p = pageInJuz(jn, f);
+        if (p == shown[0]) return;
+        shown[0] = p;
+        lbl.setText("صفحة " + ar(p) + " / " + ar(604));
+    }
+
+    /** Page number inside the 604-page mushaf, from the position inside the juz (20 pages each). */
+    int pageInJuz(int juz, float f) {
+        int base = (juz - 1) * 20;
+        int p = base + 1 + Math.round(Math.max(0f, Math.min(1f, f)) * 19f);
+        return Math.max(base + 1, Math.min(juz * 20, p));
+    }
+
+    /** Continuous mushaf reading of one juz: one page of flowing text, verse markers, seek bar. */
+    View juzView(int juz) {
+        loadQuran();
+        final int jn = Math.max(1, Math.min(30, juz));
+        final int idx = jn - 1;
+        final int sFirst = Content.JUZ_STARTS[idx][0];
+        final int aFirst = Content.JUZ_STARTS[idx][1];
+        final int sLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][0] : 114;
+        final int aLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][1] : quran.get(113).size() + 1;
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.addView(header("الجزء " + ar(jn),
+                "من سورة " + Content.SURAHS[sFirst - 1] + " — الآية " + ar(aFirst)));
+
+        final LinearLayout pageCol = new LinearLayout(this);
+        pageCol.setOrientation(LinearLayout.VERTICAL);
+        pageCol.setBackground(rounded(CARD, 18));
+        pageCol.setPadding(dp(18), dp(8), dp(18), dp(16));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
+        plp.setMargins(dp(12), dp(2), dp(12), dp(12));
+        pageCol.setLayoutParams(plp);
+
+        for (int s = sFirst; s <= sLast; s++) {
+            int from = (s == sFirst) ? aFirst : 1;
+            int to = (s == sLast) ? aLast - 1 : quran.get(s - 1).size();
+            if (from > to) continue;
+
+            LinearLayout banner = new LinearLayout(this);
+            banner.setOrientation(LinearLayout.HORIZONTAL);
+            banner.setGravity(Gravity.CENTER);
+            banner.setPadding(0, dp(14), 0, dp(6));
+            TextView bt = tv("سورة " + Content.SURAHS[s - 1], 14, GREEN2, true);
+            bt.setGravity(Gravity.CENTER);
+            bt.setBackground(rounded(SOFT, 11));
+            bt.setPadding(dp(16), dp(6), dp(16), dp(6));
+            banner.addView(bt);
+            pageCol.addView(banner);
+
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            final ArrayList<int[]> verses = new ArrayList<>();
+            for (int a = from; a <= to; a++) {
+                String text = quran.get(s - 1).get(a - 1);
+                int st = sb.length();
+                sb.append(text);
+                int sepStart = sb.length();
+                sb.append(" ﴿").append(ar(a)).append("﴾ ");
+                sb.setSpan(new ForegroundColorSpan(GREEN2), sepStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new RelativeSizeSpan(0.72f), sepStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                verses.add(new int[]{s, a, st, sb.length()});
+            }
+
+            final TextView body = new TextView(this);
+            body.setText(sb);
+            body.setTextSize(22);
+            body.setTextColor(INK);
+            try { body.setTypeface(getResources().getFont(R.font.amiri)); }
+            catch (Exception ignored) { body.setTypeface(face(false)); }
+            body.setLineSpacing(dp(10), 1.22f);
+            body.setGravity(Gravity.RIGHT);
+            body.setTextDirection(View.TEXT_DIRECTION_RTL);
+            body.setPadding(0, dp(4), 0, dp(12));
+            if (Build.VERSION.SDK_INT >= 26) body.setJustificationMode(1);
+
+            final float[] touch = new float[]{-1f, -1f};
+            body.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                    touch[0] = e.getX(); touch[1] = e.getY();
+                }
+                return false;
+            });
+            body.setOnLongClickListener(v -> {
+                Layout lay = body.getLayout();
+                if (lay == null) return false;
+                int line = lay.getLineForVertical(Math.max(0, Math.min(lay.getHeight() - 1, Math.round(touch[1]))));
+                int off = lay.getOffsetForHorizontal(line, Math.max(0f, touch[0]));
+                int[] hit = verses.get(verses.size() - 1);
+                for (int[] r : verses) if (off >= r[2] && off < r[3]) { hit = r; break; }
+                verseMenu(hit[0], hit[1]);
+                return true;
+            });
+            pageCol.addView(body);
+        }
+
+        LinearLayout navRow = new LinearLayout(this);
+        navRow.setOrientation(LinearLayout.HORIZONTAL);
+        navRow.setPadding(0, dp(10), 0, dp(4));
+        if (jn > 1) {
+            Button prev = ghostBtn("الجزء السابق");
+            prev.setOnClickListener(v -> open(() -> juzView(jn - 1)));
+            navRow.addView(prev, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        if (jn < 30) {
+            Button next = primaryBtn("الجزء التالي");
+            next.setOnClickListener(v -> open(() -> juzView(jn + 1)));
+            navRow.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        pageCol.addView(navRow);
+
+        final ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.addView(pageCol);
+
+        LinearLayout barCard = new LinearLayout(this);
+        barCard.setOrientation(LinearLayout.HORIZONTAL);
+        barCard.setGravity(Gravity.CENTER_VERTICAL);
+        barCard.setBackground(rounded(CARD, 14));
+        barCard.setElevation(dp(2));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(50));
+        blp.setMargins(dp(16), dp(2), dp(16), dp(4));
+        barCard.setLayoutParams(blp);
+        final MushafBar bar = new MushafBar(this);
+        bar.setColors(TRACK, GREEN);
+        barCard.addView(bar, new LinearLayout.LayoutParams(0, dp(46), 1));
+        final TextView pageLbl = tv("", 11, MUTED, false);
+        pageLbl.setGravity(Gravity.CENTER);
+        pageLbl.setPadding(dp(10), 0, dp(6), 0);
+        barCard.addView(pageLbl);
+
+        final int[] shownPage = new int[]{-1};
+        final Runnable sync = () -> {
+            int max = pageCol.getHeight() - sv.getHeight();
+            float f = max > 0 ? Math.max(0f, Math.min(1f, sv.getScrollY() / (float) max)) : 0f;
+            bar.setFraction(f);
+            updatePageLabel(pageLbl, shownPage, jn, f);
+        };
+
+        final long[] lastSave = new long[]{0};
+        sv.setOnScrollChangeListener((v, sx, sy, ox, oy) -> {
+            sync.run();
+            long now = System.currentTimeMillis();
+            if (now - lastSave[0] > 1500) {
+                lastSave[0] = now;
+                int max = pageCol.getHeight() - sv.getHeight();
+                int pct = max > 0 ? Math.round(100f * sy / max) : 0;
+                prefs.edit().putInt("last_juz", jn)
+                        .putInt("last_juz_pct", Math.max(0, Math.min(100, pct))).apply();
+            }
+        });
+        bar.setListener(f -> {
+            int max = pageCol.getHeight() - sv.getHeight();
+            if (max > 0) sv.scrollTo(0, Math.round(f * max));
+            updatePageLabel(pageLbl, shownPage, jn, f);
+        });
+
+        root.addView(barCard);
+        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        final int savedPct = (prefs.getInt("last_juz", 0) == jn) ? prefs.getInt("last_juz_pct", 0) : 0;
+        sv.post(() -> {
+            if (savedPct > 0) {
+                int max = pageCol.getHeight() - sv.getHeight();
+                if (max > 0) sv.scrollTo(0, Math.round(max * savedPct / 100f));
+            }
+            sync.run();
+        });
+        return root;
+    }
+
+    /** Long-press menu for one verse: bookmark, copy, share. */
+    void verseMenu(final int surah, final int ayah) {
+        final String ref = "سورة " + Content.SURAHS[surah - 1] + " — الآية " + ar(ayah);
+        final String full = quran.get(surah - 1).get(ayah - 1) + " ﴿" + ar(ayah) + "﴾\n(" + ref + ")";
+        new AlertDialog.Builder(this)
+                .setTitle(ref)
+                .setItems(new String[]{"علامة مرجعية 🔖", "نسخ الآية", "مشاركة الآية"}, (d, which) -> {
+                    if (which == 0) {
+                        toast(db.toggleBookmark(surah, ayah) ? "أُضيفت علامة مرجعية 🔖" : "أُزيلت العلامة");
+                    } else if (which == 1) {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("آية", full));
+                        toast("نُسخت الآية ✓");
+                    } else {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("text/plain");
+                        send.putExtra(Intent.EXTRA_TEXT, full);
+                        startActivity(Intent.createChooser(send, "مشاركة الآية"));
+                    }
+                }).show();
+    }
+
     String normalizeArabic(String s) {
         return s.replaceAll("[\\u064B-\\u0652\\u0670\\u0640]", "")
                 .replace('ٱ', 'ا').replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
@@ -1603,15 +1821,16 @@ public class MainActivity extends Activity {
     }
 
     View ajzaView() {
-        LinearLayout page = pageWithHeader("أجزاء القرآن", "ثلاثون جزءاً");
+        LinearLayout page = pageWithHeader("أجزاء القرآن", "اضغط على الجزء لقراءته متصلاً كصفحة مصحف");
         LinearLayout body = column(); page.addView(body);
         for (int j = 0; j < 30; j++) {
             int surah = Content.JUZ_STARTS[j][0];
             int ayah = Content.JUZ_STARTS[j][1];
             LinearLayout c = card();
-            c.addView(tv("الجزء " + (j + 1), 16, INK, true));
-            c.addView(tv("يبدأ من سورة " + Content.SURAHS[surah - 1] + " — آية " + ayah, 12, MUTED, false));
-            c.setOnClickListener(v -> open(() -> surahView(surah)));
+            c.addView(tv("الجزء " + ar(j + 1), 16, INK, true));
+            c.addView(tv("يبدأ من سورة " + Content.SURAHS[surah - 1] + " — آية " + ar(ayah), 12, MUTED, false));
+            final int jj = j + 1;
+            c.setOnClickListener(v -> open(() -> juzView(jj)));
             body.addView(c);
         }
         return scroll(page);
