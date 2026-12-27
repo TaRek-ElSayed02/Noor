@@ -1786,16 +1786,26 @@ public class MainActivity extends Activity {
     float spToPx(float sp) { return sp * getResources().getDisplayMetrics().scaledDensity; }
 
     StaticLayout makeLayout(CharSequence text, float sp, int width) {
+        return makeLayout(text, sp, width, 0f);
+    }
+
+    /** Builds the page layout; lineH (when given) is the grid line height the text must sit on. */
+    StaticLayout makeLayout(CharSequence text, float sp, int width, float lineH) {
         TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         tp.setColor(PAGE_INK);
         tp.setTextSize(spToPx(sp));
         try { tp.setTypeface(getResources().getFont(R.font.amiri)); }
         catch (Exception ignored) { tp.setTypeface(face(false)); }
+        float extra = 0f;
+        if (lineH > 0f) {
+            Paint.FontMetricsInt fm = tp.getFontMetricsInt();
+            extra = Math.max(0f, lineH - (fm.descent - fm.ascent));
+        }
         StaticLayout.Builder b = StaticLayout.Builder
                 .obtain(text, 0, text.length(), tp, Math.max(1, width))
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)
-                .setLineSpacing(0f, 1.0f)
+                .setLineSpacing(extra, 1.0f)
                 .setTextDirection(TextDirectionHeuristics.RTL);
         if (Build.VERSION.SDK_INT >= 26) b.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD);
         return b.build();
@@ -1806,10 +1816,13 @@ public class MainActivity extends Activity {
         return Math.max(1, l.getLineBottom(0) - l.getLineTop(0));
     }
 
+    /** Page 3 (Al-Baqara 6-16) is the typical page; it sets the base size every page starts from. */
+    static final int BASE_PAGE = 3;
+
     /**
-     * Picks the one font size and line height every page uses: the largest size at which the
-     * heaviest page still fits its line budget and fifteen lines still fit the screen. Measured on
-     * one page only, cached per width, and any failure leaves the safe size in place.
+     * Finds the base size once: the size at which a typical page fills its fifteen-line grid. Each
+     * page then fine-tunes from there so it fills the page with its own text. Measured on one page
+     * only, cached per width, and any failure leaves the safe size in place.
      */
     void ensurePageMetrics(int w, int h) {
         if (w <= 0 || h <= 0) return;
@@ -1822,26 +1835,44 @@ public class MainActivity extends Activity {
                 if (sp > 0f && lh > 0) { pageSp = sp; pageLineH = lh; return; }
             }
             int textW = w - 2 * dp(14);
-            int bodyH = mushafBodyHeight(h, BINDING_PAGE);
+            int bodyH = mushafBodyHeight(h, BASE_PAGE);
             ArrayList<int[]> spans = new ArrayList<>();
-            CharSequence text = pageText(BINDING_PAGE, spans);
+            CharSequence text = pageText(BASE_PAGE, spans);
             StaticLayout l0 = makeLayout(text, 20f, textW);
-            int lines0 = Math.max(1, l0.getLineCount());
-            float sp = 20f * BINDING_LINES / lines0;
-            sp = Math.max(10f, Math.min(24f, sp));
-            for (int i = 0; i < 4; i++) {
+            float block0 = l0.getLineCount() * layoutLineHeight(l0, 20f);
+            float sp = 20f * (float) Math.sqrt((double) bodyH / Math.max(1f, block0));
+            sp = Math.max(9f, Math.min(30f, sp));
+            for (int i = 0; i < 3; i++) {
                 StaticLayout l = makeLayout(text, sp, textW);
-                int lh = layoutLineHeight(l, sp);
-                if (l.getLineCount() <= BINDING_LINES && lh * GRID_LINES <= bodyH) break;
-                sp *= 0.93f;
+                if (l.getLineCount() * layoutLineHeight(l, sp) <= bodyH) break;
+                sp *= 0.96f;
             }
-            pageSp = Math.max(9f, sp);
+            pageSp = sp;
             pageLineH = layoutLineHeight(makeLayout(text, pageSp, textW), pageSp);
             prefs.edit().putInt("pg_w", w).putFloat("pg_sp", pageSp).putInt("pg_lh", pageLineH).apply();
         } catch (Throwable t) {
             pageSp = 15f;
             pageLineH = 0;
         }
+    }
+
+    /**
+     * The size one page uses: the size at which its own text makes exactly the fifteen lines of
+     * the grid, so every page is full. Only the size moves, and only as far as the text needs.
+     */
+    float fitPageSp(CharSequence text, int textW, float lineH) {
+        float base = pageSp > 0f ? pageSp : 15f;
+        StaticLayout l0 = makeLayout(text, base, textW, lineH);
+        int lines0 = Math.max(1, l0.getLineCount());
+        float sp = base * GRID_LINES / lines0;
+        sp = Math.max(base * 0.72f, Math.min(base * 1.60f, sp));
+        sp = Math.max(8f, Math.min(34f, sp));
+        for (int i = 0; i < 5; i++) {
+            StaticLayout l = makeLayout(text, sp, textW, lineH);
+            if (l.getLineCount() <= GRID_LINES && layoutLineHeight(l, sp) <= lineH + 0.5f) break;
+            sp *= 0.96f;
+        }
+        return sp;
     }
 
     View buildMushafPage(int page) {
@@ -1895,12 +1926,18 @@ public class MainActivity extends Activity {
             build(w, h);
         }
 
+        float usedSp = 15f;
+
         void build(int w, int h) {
             try {
                 if (w <= 0 || h <= 0) return;
                 ArrayList<int[]> spans = new ArrayList<>();
                 text = pageText(page, spans);
-                layout = makeLayout(text, pageSp, w - 2 * dp(14));
+                int textW = w - 2 * dp(14);
+                int bodyH = h - mushafBodyTop(page) - mushafFooterH();
+                float lineH = bodyH / (float) GRID_LINES;
+                usedSp = fitPageSp(text, textW, lineH);
+                layout = makeLayout(text, usedSp, textW, lineH);
                 segStart = new int[spans.size()];
                 segSurah = new int[spans.size()];
                 segAyah = new int[spans.size()];
@@ -1968,10 +2005,15 @@ public class MainActivity extends Activity {
             }
 
             if (layout != null) {
+                int lines = layout.getLineCount();
+                int last = lines - 1;
+                int lastTop = last >= 0 ? layout.getLineTop(last) : 0;
                 c.save();
                 c.translate(dp(14), mushafBodyTop(page));
+                c.clipRect(0, 0, w, lastTop);
                 layout.draw(c);
                 c.restore();
+                drawLastLine(c, w, lastTop);
             }
 
             Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1980,6 +2022,38 @@ public class MainActivity extends Activity {
             fp.setColor(PAGE_QUIET);
             fp.setTextAlign(Paint.Align.CENTER);
             c.drawText(ar(page), w / 2f, h - dp(8), fp);
+        }
+
+        /** The closing line is stretched to the full width so both edges end flush, like print. */
+        void drawLastLine(Canvas c, int w, int lastTop) {
+            try {
+                if (layout == null || text == null) return;
+                int last = layout.getLineCount() - 1;
+                if (last < 0) return;
+                int s0 = layout.getLineStart(last), s1 = layout.getLineEnd(last);
+                while (s1 > s0 && Character.isWhitespace(text.charAt(s1 - 1))) s1--;
+                if (s1 <= s0) return;
+                int textW = w - 2 * dp(14);
+                TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                tp.set(layout.getPaint());
+                CharSequence line = text.subSequence(s0, s1);
+                float natural = tp.measureText(line, 0, line.length());
+                if (natural > 1f) {
+                    float factor = textW / natural;
+                    if (factor > 1.005f && factor <= 1.45f) tp.setTextScaleX(factor);
+                }
+                StaticLayout mini = StaticLayout.Builder
+                        .obtain(line, 0, line.length(), tp, Math.max(1, textW))
+                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                        .setIncludePad(false)
+                        .setLineSpacing(0f, 1.0f)
+                        .setTextDirection(TextDirectionHeuristics.RTL)
+                        .build();
+                c.save();
+                c.translate(dp(14), mushafBodyTop(page) + lastTop);
+                mini.draw(c);
+                c.restore();
+            } catch (Throwable ignored) { }
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
