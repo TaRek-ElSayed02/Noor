@@ -1692,19 +1692,14 @@ public class MainActivity extends Activity {
         // Draw immediately at the safe size: the tab must never depend on the measurement.
         showPage(area, first, 0, juzLbl);
         root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
-        area.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int nw = r - l, nh = b - t;
-            int ow = or - ol, oh = ob - ot;
-            if (nw == ow && nh == oh) return;
-            float before = pageSp;
-            ensurePageMetrics(nw, nh);
-            if (pageSp != before && cur[0] == first) showPage(area, first, 0, juzLbl);
-            else if (pageSp != before) showPage(area, cur[0], 0, juzLbl);
-        });
+        // The base size is measured once the area has a size. Pages re-fit themselves from the
+        // live viewport whenever they are laid out again, so a resize needs no extra bookkeeping.
         area.post(() -> {
-            float before = pageSp;
-            ensurePageMetrics(area.getWidth(), area.getHeight());
-            if (pageSp != before && cur[0] == first) showPage(area, first, 0, juzLbl);
+            try {
+                float before = pageSp;
+                ensurePageMetrics(area.getWidth(), area.getHeight());
+                if (pageSp != before && cur[0] == first) showPage(area, first, 0, juzLbl);
+            } catch (Throwable ignored) { }
         });
         return root;
     }
@@ -1712,18 +1707,20 @@ public class MainActivity extends Activity {
     /** Renders one mushaf page into the swipe area, remembers the position, notes juz/hizb changes. */
     /** Renders one mushaf page into the swipe area, remembers the position, notes juz/hizb changes. */
     void showPage(SwipeArea area, int page, int slide, TextView juzLbl) {
-        final View pv = buildMushafPage(page);
-        area.showPage(pv, page, area.fromDrag ? 0 : slide);
-        area.fromDrag = false;
-        prefs.edit().putInt("last_page", page).apply();
-        int[] fv = verseAt(pageFirstVerse(page));
-        int jz = juzOf(fv[0], fv[1]);
-        int hz = hizbOf(fv[0], fv[1]);
-        if (lastJuzShown != -1 && jz != lastJuzShown) placeToast("الجزء " + ar(jz));
-        else if (lastHizbShown != -1 && hz != lastHizbShown) placeToast("الحزب " + ar(hz));
-        lastJuzShown = jz;
-        lastHizbShown = hz;
-        if (juzLbl != null) juzLbl.setText("الجزء " + ar(jz));
+        try {
+            final View pv = buildMushafPage(page);
+            area.showPage(pv, page, area.fromDrag ? 0 : slide);
+            area.fromDrag = false;
+            prefs.edit().putInt("last_page", page).apply();
+            int[] fv = verseAt(pageFirstVerse(page));
+            int jz = juzOf(fv[0], fv[1]);
+            int hz = hizbOf(fv[0], fv[1]);
+            if (lastJuzShown != -1 && jz != lastJuzShown) placeToast("الجزء " + ar(jz));
+            else if (lastHizbShown != -1 && hz != lastHizbShown) placeToast("الحزب " + ar(hz));
+            lastJuzShown = jz;
+            lastHizbShown = hz;
+            if (juzLbl != null) juzLbl.setText("الجزء " + ar(jz));
+        } catch (Throwable ignored) { }
     }
 
     // ---------- the printed page ----------
@@ -1753,7 +1750,21 @@ public class MainActivity extends Activity {
     }
 
     int mushafBodyHeight(int h, int page) {
-        return Math.max(dp(40), h - mushafBodyTop(page) - mushafFooterH());
+        return Math.max(dp(60), h - mushafBodyTop(page) - mushafFooterH());
+    }
+
+    /** The grid line height for a viewport, never zero, never negative, never NaN. */
+    float gridLineH(int h, int page) {
+        int bodyH = mushafBodyHeight(h, page);
+        float lh = bodyH / (float) GRID_LINES;
+        if (!(lh > 0f) || Float.isNaN(lh) || Float.isInfinite(lh)) lh = dp(20);
+        return Math.max(dp(8), Math.min(dp(200), lh));
+    }
+
+    /** Any size that reaches a paint has to be a real, sane number. */
+    float safeSp(float sp) {
+        if (!(sp > 0f) || Float.isNaN(sp) || Float.isInfinite(sp)) return 15f;
+        return Math.max(8f, Math.min(34f, sp));
     }
 
     boolean pageStartsSurah(int page) { return verseAt(pageFirstVerse(page))[1] == 1; }
@@ -1801,15 +1812,19 @@ public class MainActivity extends Activity {
 
     /** Builds the page layout; lineH (when given) is the grid line height the text must sit on. */
     StaticLayout makeLayout(CharSequence text, float sp, int width, float lineH) {
+        float size = safeSp(sp);
+        float lh = (lineH > 0f && !Float.isNaN(lineH) && !Float.isInfinite(lineH)) ? lineH : 0f;
         TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         tp.setColor(PAGE_INK);
-        tp.setTextSize(spToPx(sp));
+        tp.setTextSize(spToPx(size));
         try { tp.setTypeface(getResources().getFont(R.font.amiri)); }
         catch (Exception ignored) { tp.setTypeface(face(false)); }
         float extra = 0f;
-        if (lineH > 0f) {
+        if (lh > 0f) {
             Paint.FontMetricsInt fm = tp.getFontMetricsInt();
-            extra = Math.max(0f, lineH - (fm.descent - fm.ascent));
+            extra = lh - (fm.descent - fm.ascent);
+            if (!(extra > 0f) || Float.isNaN(extra) || Float.isInfinite(extra)) extra = 0f;
+            extra = Math.min(extra, dp(60));
         }
         StaticLayout.Builder b = StaticLayout.Builder
                 .obtain(text, 0, text.length(), tp, Math.max(1, width))
@@ -1873,18 +1888,24 @@ public class MainActivity extends Activity {
      * the grid, so every page is full. Only the size moves, and only as far as the text needs.
      */
     float fitPageSp(CharSequence text, int textW, float lineH) {
-        float base = pageSp > 0f ? pageSp : 15f;
-        StaticLayout l0 = makeLayout(text, base, textW, lineH);
-        int lines0 = Math.max(1, l0.getLineCount());
-        float sp = base * GRID_LINES / lines0;
-        sp = Math.max(base * 0.72f, Math.min(base * 1.60f, sp));
-        sp = Math.max(8f, Math.min(34f, sp));
-        for (int i = 0; i < 5; i++) {
-            StaticLayout l = makeLayout(text, sp, textW, lineH);
-            if (l.getLineCount() <= GRID_LINES && layoutLineHeight(l, sp) <= lineH + 0.5f) break;
-            sp *= 0.96f;
+        try {
+            float base = safeSp(pageSp);
+            if (textW <= 0 || !(lineH > 0f) || Float.isNaN(lineH)) return base;
+            StaticLayout l0 = makeLayout(text, base, textW, lineH);
+            int lines0 = Math.max(1, l0.getLineCount());
+            float sp = base * GRID_LINES / lines0;
+            if (!(sp > 0f) || Float.isNaN(sp) || Float.isInfinite(sp)) return base;
+            sp = Math.max(base * 0.72f, Math.min(base * 1.60f, sp));
+            sp = safeSp(sp);
+            for (int i = 0; i < 5; i++) {
+                StaticLayout l = makeLayout(text, sp, textW, lineH);
+                if (l.getLineCount() <= GRID_LINES && layoutLineHeight(l, sp) <= lineH + 0.5f) break;
+                sp = safeSp(sp * 0.96f);
+            }
+            return safeSp(sp);
+        } catch (Throwable t) {
+            return safeSp(pageSp);
         }
-        return sp;
     }
 
     View buildMushafPage(int page) {
@@ -1945,9 +1966,8 @@ public class MainActivity extends Activity {
                 if (w <= 0 || h <= 0) return;
                 ArrayList<int[]> spans = new ArrayList<>();
                 text = pageText(page, spans);
-                int textW = w - 2 * dp(14);
-                int bodyH = h - mushafBodyTop(page) - mushafFooterH();
-                float lineH = bodyH / (float) GRID_LINES;
+                int textW = Math.max(1, w - 2 * dp(14));
+                float lineH = gridLineH(h, page);
                 usedSp = fitPageSp(text, textW, lineH);
                 layout = makeLayout(text, usedSp, textW, lineH);
                 segStart = new int[spans.size()];
@@ -1959,13 +1979,28 @@ public class MainActivity extends Activity {
                     segAyah[i] = spans.get(i)[1];
                 }
             } catch (Throwable t) {
-                layout = null;
+                // Last resort: plain sized text, no grid, so the page still shows and never throws.
+                try {
+                    ArrayList<int[]> spans2 = new ArrayList<>();
+                    text = pageText(page, spans2);
+                    usedSp = 14f;
+                    layout = makeLayout(text, usedSp, Math.max(1, w - 2 * dp(14)), 0f);
+                } catch (Throwable t2) {
+                    layout = null;
+                }
             }
             invalidate();
         }
 
         @Override protected void onDraw(Canvas c) {
+            try {
+                drawPage(c);
+            } catch (Throwable ignored) { }
+        }
+
+        void drawPage(Canvas c) {
             int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setTypeface(face(false));
             p.setTextSize(dp(11));
@@ -2050,9 +2085,11 @@ public class MainActivity extends Activity {
                 tp.set(layout.getPaint());
                 CharSequence line = text.subSequence(s0, s1);
                 float natural = tp.measureText(line, 0, line.length());
-                if (natural > 1f) {
+                if (natural > 1f && !Float.isNaN(natural) && !Float.isInfinite(natural)) {
                     float factor = textW / natural;
-                    if (factor > 1.005f && factor <= 1.45f) tp.setTextScaleX(factor);
+                    if (factor > 1.005f && factor <= 1.45f && !Float.isNaN(factor) && !Float.isInfinite(factor)) {
+                        tp.setTextScaleX(factor);
+                    }
                 }
                 StaticLayout mini = StaticLayout.Builder
                         .obtain(line, 0, line.length(), tp, Math.max(1, textW))
@@ -2074,14 +2111,19 @@ public class MainActivity extends Activity {
         }
 
         void pickVerse(float x, float y) {
-            if (layout == null || segStart.length == 0) return;
-            int ly = (int) (y - mushafBodyTop(page));
-            if (ly < 0 || ly > layout.getHeight()) return;
-            int line = layout.getLineForVertical(Math.min(ly, Math.max(0, layout.getHeight() - 1)));
-            int off = layout.getOffsetForHorizontal(line, Math.max(0f, x - dp(14)));
-            int idx = 0;
-            for (int i = 0; i < segStart.length; i++) if (off >= segStart[i]) idx = i;
-            verseMenu(segSurah[idx], segAyah[idx]);
+            try {
+                if (layout == null || segStart.length == 0) return;
+                if (segSurah.length != segStart.length || segAyah.length != segStart.length) return;
+                int ly = (int) (y - mushafBodyTop(page));
+                if (ly < 0 || ly > layout.getHeight()) return;
+                int line = layout.getLineForVertical(Math.min(ly, Math.max(0, layout.getHeight() - 1)));
+                line = Math.max(0, Math.min(layout.getLineCount() - 1, line));
+                int off = layout.getOffsetForHorizontal(line, Math.max(0f, x - dp(14)));
+                int idx = 0;
+                for (int i = 0; i < segStart.length; i++) if (off >= segStart[i]) idx = i;
+                if (idx < 0 || idx >= segSurah.length) return;
+                verseMenu(segSurah[idx], segAyah[idx]);
+            } catch (Throwable ignored) { }
         }
     }
 
