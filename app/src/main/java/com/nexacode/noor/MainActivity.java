@@ -1613,7 +1613,7 @@ public class MainActivity extends Activity {
         return juzView(jz, page);
     }
 
-    /** Mushaf reading of one juz: real pages, swipe or tap the bar to turn. */
+    /** Mushaf reading of one juz: real pages, turned by swiping the page. */
     View juzView(int juz) { return juzView(juz, -1); }
 
     View juzView(int juz, int startPage) {
@@ -1694,16 +1694,6 @@ public class MainActivity extends Activity {
         lastHizbShown = hizbOf(firstVerse[0], firstVerse[1]);
 
         refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, pager);
-
-        bar.setListener((f, settled) -> {
-            int p = Math.max(0, Math.min(pageCount - 1, Math.round(f * (pageCount - 1))));
-            pageLbl.setText("صفحة " + ar(pageNumberOf(jn, p)) + " من " + ar(30 * PAGES_PER_JUZ));
-            if (settled && p != cur[0]) {
-                dir[0] = p > cur[0] ? 1 : -1;
-                cur[0] = p;
-                refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, pager);
-            }
-        });
 
         root.addView(barCard);
         root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1837,10 +1827,10 @@ public class MainActivity extends Activity {
     }
 
     /** One juz's pages, turned by dragging sideways. The page follows the finger; a release past
-     *  the threshold finishes the turn, otherwise the page settles back. Reading is RTL, so a
-     *  rightward drag goes forward and the next page slides in from the left, the way an Arabic
-     *  book turns. Vertical drags are left to the page's own scroll view, and a finger that stays
-     *  put still opens the verse menu. */
+     *  the threshold finishes the turn, otherwise the page settles back. A leftward drag goes to
+     *  the next page and a rightward drag goes back, like the Quran readers on the Play Store.
+     *  Only this horizontal swipe turns pages; vertical drags scroll the page and a finger that
+     *  stays put still opens the verse menu. */
     class SwipeArea extends FrameLayout {
         interface PageBuilder { PageViews build(int pageIdx); }
 
@@ -1871,7 +1861,7 @@ public class MainActivity extends Activity {
             index = pageIdx;
             addView(current, new FrameLayout.LayoutParams(-1, -1));
             if (slide != 0) {
-                current.setTranslationX(slide > 0 ? -dp(46) : dp(46));
+                current.setTranslationX(slide > 0 ? dp(46) : -dp(46));
                 current.setAlpha(0.5f);
                 current.animate().translationX(0f).alpha(1f).setDuration(180).start();
             }
@@ -1884,13 +1874,13 @@ public class MainActivity extends Activity {
                 if (c != current) removeView(c);
             }
             incoming = null;
-            pendingDir = dx > 0 ? 1 : -1;
+            pendingDir = dx < 0 ? 1 : -1;   // forward = swipe left
             int ni = index + pendingDir;
             if (builder != null && ni >= 0 && ni < pageCount) {
                 PageViews pv = builder.build(ni);
                 incoming = pv.scroll;
                 addView(incoming, new FrameLayout.LayoutParams(-1, -1));
-                incoming.setTranslationX(pendingDir > 0 ? -getWidth() : getWidth());
+                incoming.setTranslationX(pendingDir > 0 ? getWidth() : -getWidth());
                 fitPageToScreen(this, pv);
             } else {
                 incoming = null;
@@ -1903,7 +1893,7 @@ public class MainActivity extends Activity {
             float shift = incoming == null ? dx * 0.35f : dx;
             shift = Math.max(-w, Math.min(w, shift));
             current.setTranslationX(shift);
-            if (incoming != null) incoming.setTranslationX((pendingDir > 0 ? -w : w) + shift);
+            if (incoming != null) incoming.setTranslationX((pendingDir > 0 ? w : -w) + shift);
         }
 
         void finishTurn() {
@@ -1940,7 +1930,7 @@ public class MainActivity extends Activity {
             final View inc = incoming;
             incoming = null;
             if (inc != null) {
-                inc.animate().translationX(pendingDir > 0 ? -w : w).setDuration(160)
+                inc.animate().translationX(pendingDir > 0 ? w : -w).setDuration(160)
                         .setInterpolator(new DecelerateInterpolator())
                         .withEndAction(() -> removeView(inc)).start();
             }
@@ -2004,7 +1994,7 @@ public class MainActivity extends Activity {
                     if (t > lastT) velocity = (e.getX() - lastX) / (float) (t - lastT) * 1000f;
                     boolean far = Math.abs(dx) > getWidth() * 0.26f;
                     boolean fast = Math.abs(velocity) > 620f && Math.abs(dx) > dp(18);
-                    boolean dirOk = (dx > 0 ? 1 : -1) == pendingDir;
+                    boolean dirOk = (dx < 0 ? 1 : -1) == pendingDir;
                     if (e.getActionMasked() == MotionEvent.ACTION_UP && dirOk && (far || fast)) finishTurn();
                     else settleBack();
                     locked = false;
