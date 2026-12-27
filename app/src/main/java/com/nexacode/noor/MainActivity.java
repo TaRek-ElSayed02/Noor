@@ -1559,6 +1559,35 @@ public class MainActivity extends Activity {
         return b.toString();
     }
 
+    /** Which juz a verse belongs to (JUZ_STARTS is ascending). */
+    int juzOf(int surah, int ayah) {
+        int j = 1;
+        for (int i = 0; i < Content.JUZ_STARTS.length; i++) {
+            int s0 = Content.JUZ_STARTS[i][0], a0 = Content.JUZ_STARTS[i][1];
+            if (surah > s0 || (surah == s0 && ayah >= a0)) j = i + 1; else break;
+        }
+        return j;
+    }
+
+    /** Which hizb a verse belongs to (HIZB_STARTS is ascending). */
+    int hizbOf(int surah, int ayah) {
+        int h = 1;
+        for (int i = 0; i < Content.HIZB_STARTS.length; i++) {
+            int s0 = Content.HIZB_STARTS[i][0], a0 = Content.HIZB_STARTS[i][1];
+            if (surah > s0 || (surah == s0 && ayah >= a0)) h = i + 1; else break;
+        }
+        return h;
+    }
+
+    /** Small notice near the bottom centre, about two seconds. */
+    void placeToast(String text) {
+        Toast t = Toast.makeText(this, text, Toast.LENGTH_SHORT);
+        t.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, dp(110));
+        t.show();
+    }
+
+    int lastJuzShown = -1, lastHizbShown = -1;
+
     /** One juz: its verses in order, plus the page split (boundaries always fall between verses). */
     static class JuzData {
         ArrayList<int[]> verses = new ArrayList<>(); // {surah, ayah, chars}
@@ -1654,11 +1683,17 @@ public class MainActivity extends Activity {
             @Override public void turn(int delta) {
                 int p = cur[0] + delta;
                 if (p < 0) {
-                    if (jn > 1) open(() -> juzView(jn - 1));
+                    if (jn > 1) {
+                        placeToast("الجزء " + ar(jn - 1));
+                        open(() -> juzView(jn - 1));
+                    }
                     return;
                 }
                 if (p >= pageCount) {
-                    if (jn < 30) open(() -> juzView(jn + 1));
+                    if (jn < 30) {
+                        placeToast("الجزء " + ar(jn + 1));
+                        open(() -> juzView(jn + 1));
+                    }
                     return;
                 }
                 dir[0] = delta;
@@ -1666,6 +1701,10 @@ public class MainActivity extends Activity {
                 refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, this);
             }
         };
+
+        int[] firstVerse = d.verses.get(d.pages.get(cur[0])[0]);
+        lastJuzShown = juzOf(firstVerse[0], firstVerse[1]);
+        lastHizbShown = hizbOf(firstVerse[0], firstVerse[1]);
 
         refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, pager);
 
@@ -1694,6 +1733,13 @@ public class MainActivity extends Activity {
         bar.setFraction(pageCount <= 1 ? 0f : pageIdx / (float) (pageCount - 1));
         pageLbl.setText("صفحة " + ar(pageNumberOf(jn, pageIdx)) + " من " + ar(30 * PAGES_PER_JUZ));
         prefs.edit().putInt("last_juz", jn).putInt("last_juz_page", pageIdx).apply();
+        int[] fv = d.verses.get(d.pages.get(pageIdx)[0]);
+        int hz = hizbOf(fv[0], fv[1]);
+        if (lastHizbShown != -1 && hz != lastHizbShown && juzOf(fv[0], fv[1]) == lastJuzShown) {
+            placeToast("الحزب " + ar(hz));
+        }
+        lastHizbShown = hz;
+        lastJuzShown = juzOf(fv[0], fv[1]);
         if (slide != 0) {
             page.scroll.setTranslationX(slide > 0 ? dp(46) : -dp(46));
             page.scroll.setAlpha(0.45f);
@@ -1800,17 +1846,6 @@ public class MainActivity extends Activity {
             out.bodies.add(body);
             i = j;
         }
-
-        LinearLayout navRow = new LinearLayout(this);
-        navRow.setOrientation(LinearLayout.HORIZONTAL);
-        navRow.setPadding(0, dp(10), 0, dp(2));
-        Button prev = ghostBtn("السابق");
-        prev.setOnClickListener(v -> pager.turn(-1));
-        navRow.addView(prev, new LinearLayout.LayoutParams(0, -2, 1));
-        Button next = primaryBtn("التالي");
-        next.setOnClickListener(v -> pager.turn(1));
-        navRow.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
-        card.addView(navRow);
 
         sv.addView(card);
 
