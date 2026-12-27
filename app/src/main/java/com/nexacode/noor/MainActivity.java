@@ -1844,9 +1844,19 @@ public class MainActivity extends Activity {
     boolean pageStartsSurah(int page) { return verseAt(pageFirstVerse(page))[1] == 1; }
 
     /** The basmala taken off the front of a surah's first ayah, so it can sit on its own line. */
+    /** The basmala exactly as this mushaf text writes it, so the match is byte-for-byte. */
+    String basmalaText() {
+        try {
+            String b = quran.get(0).get(0).trim();
+            if (b.length() > 10) return b;
+        } catch (Throwable ignored) { }
+        return BASMALA;
+    }
+
     String withoutBasmala(String text) {
         String t = text == null ? "" : text;
-        if (t.startsWith(BASMALA)) return t.substring(BASMALA.length()).trim();
+        String b = basmalaText();
+        if (t.startsWith(b)) return t.substring(b.length()).trim();
         return t;
     }
 
@@ -2020,7 +2030,7 @@ public class MainActivity extends Activity {
                 int[] fv = verseAt(pageFirstVerse(page));
                 surahName = Content.SURAHS[fv[0] - 1];
                 String first = quran.get(fv[0] - 1).get(fv[1] - 1);
-                basmala = fv[0] != 1 && first.startsWith(BASMALA);
+                basmala = fv[0] != 1 && first.startsWith(basmalaText());
             }
             gesture = new GestureDetector(MainActivity.this, new GestureDetector.SimpleOnGestureListener() {
                 @Override public void onLongPress(MotionEvent e) { pickVerse(e.getX(), e.getY()); }
@@ -2164,7 +2174,7 @@ public class MainActivity extends Activity {
                     bp.setTextSize(spToPx(pageSp) * 1.15f);
                     bp.setColor(PAGE_INK);
                     bp.setTextAlign(Paint.Align.CENTER);
-                    c.drawText(BASMALA, w / 2f, r.bottom + dp(24), bp);
+                    c.drawText(basmalaText(), w / 2f, r.bottom + dp(24), bp);
                 }
             }
 
