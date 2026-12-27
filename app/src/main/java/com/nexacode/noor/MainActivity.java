@@ -1570,6 +1570,9 @@ public class MainActivity extends Activity {
 
     /** The verse at a global index, as {surah, ayah}. */
     int[] verseAt(int idx) {
+        if (surahStart == null) buildVerseIndex();
+        if (idx < 0) idx = 0;
+        if (idx >= totalVerses()) idx = totalVerses() - 1;
         int lo = 0, hi = 113;
         while (lo < hi) {
             int mid = (lo + hi + 1) / 2;
@@ -1590,11 +1593,13 @@ public class MainActivity extends Activity {
     }
 
     int pageFirstVerse(int page) {
-        return Content.PAGE_STARTS[Math.max(0, Math.min(MUSHAF_PAGES - 1, page - 1))];
+        int p = Math.max(1, Math.min(MUSHAF_PAGES, page));
+        return Content.PAGE_STARTS[p - 1];
     }
 
     int pageEndVerse(int page) {
-        return page < MUSHAF_PAGES ? Content.PAGE_STARTS[page] : totalVerses();
+        int p = Math.max(1, Math.min(MUSHAF_PAGES, page));
+        return p < MUSHAF_PAGES ? Content.PAGE_STARTS[p] : totalVerses();
     }
 
     /** The reader, opened at the page that holds a given verse. */
@@ -1630,6 +1635,20 @@ public class MainActivity extends Activity {
 
     /** The mushaf: one real page at a time, turned by swiping the page itself. */
     View mushafView(int startPage) {
+        try {
+            return mushafViewImpl(startPage);
+        } catch (Throwable t) {
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.addView(header("المصحف", null));
+            TextView msg = tv("تعذّر فتح المصحف الآن، حاول مرة أخرى.", 15, MUTED, false);
+            msg.setPadding(dp(20), dp(20), dp(20), dp(20));
+            root.addView(msg);
+            return root;
+        }
+    }
+
+    View mushafViewImpl(int startPage) {
         loadQuran();
         buildVerseIndex();
         final int first = Math.max(1, Math.min(MUSHAF_PAGES, startPage));
@@ -1667,11 +1686,13 @@ public class MainActivity extends Activity {
         lastJuzShown = juzOf(fv[0], fv[1]);
         lastHizbShown = hizbOf(fv[0], fv[1]);
 
+        // Draw immediately at the safe size: the tab must never depend on the measurement.
+        showPage(area, first, 0, juzLbl);
         root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
-        // The grid depends on the width, so the first page is built once the area has been measured.
         area.post(() -> {
+            float before = gridSp;
             ensureGrid(area.getWidth());
-            showPage(area, first, 0, juzLbl);
+            if (gridSp != before && cur[0] == first) showPage(area, first, 0, juzLbl);
         });
         return root;
     }
@@ -1694,12 +1715,10 @@ public class MainActivity extends Activity {
 
     /** One fixed grid for every page: the same font size and line height, fifteen lines a page. */
     static final int GRID_LINES = 15;
-    static final float MAX_GRID_SP = 20f;
-    static final float MIN_GRID_SP = 11f;
-    /** The pages carrying the most text; they decide the one size every page uses. */
-    static final int[] DENSEST_PAGES = {552, 565, 576, 585, 579, 501, 550, 117};
+    /** Used until (and if) the measurement succeeds, so the reader always renders. */
+    static final float SAFE_SP = 14f;
 
-    float gridSp = 0f;
+    float gridSp = SAFE_SP;
     int gridLineH = 0;
     int gridWidth = -1;
 
@@ -1719,7 +1738,7 @@ public class MainActivity extends Activity {
         int from = pageFirstVerse(page), to = pageEndVerse(page);
         for (int k = from; k < to; k++) {
             int[] v = verseAt(k);
-            b.append(quran.get(v[0] - 1).get(v[1] - 1)).append(" ﴿").append(ar(v[1])).append("﴾ ");
+            b.append(quran.get(v[0] - 1).get(v[1] - 1)).append(" \ufd3f").append(ar(v[1])).append("\ufd3e ");
         }
         return b.toString();
     }
@@ -1734,41 +1753,77 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Picks the one font size every page uses: the largest size at which the densest pages still
-     * fit fifteen lines. Every page then shares that size and the same line height, so no page
-     * looks bigger or smaller than its neighbours, and no page re-flows while turning.
+     * Picks the one font size every page uses: the largest size at which the heaviest page still
+     * fits fifteen lines. Measured once for a given width and cached, one page and five candidate
+     * sizes at most, and any failure just leaves the safe size in place. Nothing here may throw.
      */
     void ensureGrid(int viewportW) {
-        int textW = viewportW - dp(60);
-        if (textW <= 0) return;
-        if (gridSp > 0f && textW == gridWidth) return;
-        gridWidth = textW;
-        TextView probe = gridProbe();
-        String[] texts = new String[DENSEST_PAGES.length];
-        for (int i = 0; i < DENSEST_PAGES.length; i++) texts[i] = pagePlainText(DENSEST_PAGES[i]);
-        float sp = MAX_GRID_SP;
-        while (sp > MIN_GRID_SP) {
-            boolean fits = true;
-            for (String t : texts) {
-                if (linesAt(probe, t, sp, textW) > GRID_LINES) { fits = false; break; }
+        if (viewportW <= 0) return;
+        if (gridWidth == viewportW && gridSp > 0f) return;
+        gridWidth = viewportW;
+        try {
+            if (prefs.getInt("grid_w", -1) == viewportW) {
+                float cached = prefs.getFloat("grid_sp", 0f);
+                if (cached > 0f) {
+                    gridSp = cached;
+                    gridLineH = prefs.getInt("grid_line_h", dp(24));
+                    return;
+                }
             }
-            if (fits) break;
-            sp -= 0.25f;
+            int textW = viewportW - dp(60);
+            if (textW <= 0) return;
+            String text = pagePlainText(552);   // the page carrying the most text
+            TextView probe = gridProbe();
+            float[] candidates = {18f, 16f, 14f, 12f, 11f};
+            float chosen = SAFE_SP;
+            for (float c : candidates) {
+                if (linesAt(probe, text, c, textW) <= GRID_LINES) { chosen = c; break; }
+            }
+            gridSp = chosen;
+            probe.setTextSize(gridSp);
+            probe.setText(text);
+            probe.measure(View.MeasureSpec.makeMeasureSpec(textW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            Layout l = probe.getLayout();
+            gridLineH = (l != null && l.getLineCount() > 0) ? (l.getLineBottom(0) - l.getLineTop(0)) : dp(24);
+            prefs.edit().putInt("grid_w", viewportW).putFloat("grid_sp", gridSp)
+                    .putInt("grid_line_h", gridLineH).apply();
+        } catch (Throwable t) {
+            gridSp = SAFE_SP;
+            gridLineH = dp(24);
         }
-        gridSp = sp;
-        probe.setTextSize(sp);
-        probe.setText(texts[0]);
-        probe.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, textW), View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        Layout l = probe.getLayout();
-        gridLineH = (l != null && l.getLineCount() > 0) ? (l.getLineBottom(0) - l.getLineTop(0)) : dp(24);
     }
 
     /** Every page card is exactly this tall: padding, one surah banner slot, and fifteen lines. */
-    int gridCardHeight() { return dp(16) + dp(34) + GRID_LINES * gridLineH; }
+    int gridCardHeight() { return dp(16) + dp(34) + GRID_LINES * (gridLineH > 0 ? gridLineH : dp(24)); }
 
-    /** One page: verses of this page running together, surah banners and the verse menu. */
+    /** One page, with a plain-text fallback so a rendering failure can never crash the reader. */
     PageViews pageView(final int page) {
+        try {
+            return buildPage(page);
+        } catch (Throwable t) {
+            return plainPage(page);
+        }
+    }
+
+    /** Last-resort page: the page's text, unformatted, at the safe size. */
+    PageViews plainPage(final int page) {
+        PageViews out = new PageViews();
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        TextView tv = new TextView(this);
+        try { tv.setText(pagePlainText(page)); } catch (Throwable ignored) { tv.setText(""); }
+        tv.setTextSize(SAFE_SP);
+        tv.setTextColor(INK);
+        tv.setTextDirection(View.TEXT_DIRECTION_RTL);
+        tv.setPadding(dp(18), dp(18), dp(18), dp(18));
+        sv.addView(tv);
+        out.scroll = sv;
+        out.card = null;
+        return out;
+    }
+
+    PageViews buildPage(final int page) {
         final PageViews out = new PageViews();
         final ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
