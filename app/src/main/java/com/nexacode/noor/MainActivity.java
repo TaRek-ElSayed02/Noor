@@ -1892,10 +1892,20 @@ public class MainActivity extends Activity {
         page.addView(body);
         LinearLayout c = card();
         c.setPadding(dp(18), dp(20), dp(18), dp(20));
-        TextView msg = tv(Content.ABOUT_TEXT, 16, INK, false);
-        msg.setGravity(Gravity.START);
-        msg.setLineSpacing(dp(4), 1.6f);
-        c.addView(msg);
+        String[] paras = Content.ABOUT_TEXT.split("\n\n");
+        for (int i = 0; i < paras.length; i++) {
+            TextView msg = tv(paras[i], 16, INK, false);
+            msg.setGravity(Gravity.RIGHT);
+            msg.setTextDirection(View.TEXT_DIRECTION_RTL);
+            msg.setLineSpacing(dp(4), 1.6f);
+            if (i > 0) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = dp(18);
+                msg.setLayoutParams(lp);
+            }
+            c.addView(msg);
+        }
         body.addView(c);
         return scroll(page);
     }
@@ -1936,10 +1946,6 @@ public class MainActivity extends Activity {
             });
             body.addView(c);
         }
-        LinearLayout about = card();
-        about.addView(tv("عن التطبيق", 15, GREEN2, true));
-        about.addView(tv("نُور — تطبيق إسلامي مجاني بالكامل وبدون إعلانات، يعمل بدون إنترنت ولا يجمع أي بيانات عنك. صُنع صدقة جارية، فانشره ولك أجر كل من انتفع به بإذن الله.\n\nنص القرآن الكريم: مشروع تنزيل (Tanzil Project) — tanzil.net، برخصة المشاع الإبداعي. الأذكار مختارة من حصن المسلم. مواقيت الصلاة تُحسب فلكياً داخل جهازك وقد تختلف دقيقة أو دقيقتين عن التقويم الرسمي، والتاريخ الهجري حسابي وقد يختلف يوماً عن الرؤية المحلية.", 12, MUTED, false));
-        body.addView(about);
         return scroll(page);
     }
 
