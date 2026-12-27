@@ -1692,6 +1692,15 @@ public class MainActivity extends Activity {
         // Draw immediately at the safe size: the tab must never depend on the measurement.
         showPage(area, first, 0, juzLbl);
         root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
+        area.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int nw = r - l, nh = b - t;
+            int ow = or - ol, oh = ob - ot;
+            if (nw == ow && nh == oh) return;
+            float before = pageSp;
+            ensurePageMetrics(nw, nh);
+            if (pageSp != before && cur[0] == first) showPage(area, first, 0, juzLbl);
+            else if (pageSp != before) showPage(area, cur[0], 0, juzLbl);
+        });
         area.post(() -> {
             float before = pageSp;
             ensurePageMetrics(area.getWidth(), area.getHeight());
@@ -1731,6 +1740,7 @@ public class MainActivity extends Activity {
     float pageSp = 15f;
     int pageLineH = 0;
     int pageWidth = -1;
+    int pageHeight = -1;
 
     int mushafTopRowH() { return dp(26); }
     int mushafBandH() { return dp(36); }
@@ -1826,10 +1836,11 @@ public class MainActivity extends Activity {
      */
     void ensurePageMetrics(int w, int h) {
         if (w <= 0 || h <= 0) return;
-        if (pageWidth == w && pageSp > 0f && pageLineH > 0) return;
+        if (pageWidth == w && pageHeight == h && pageSp > 0f && pageLineH > 0) return;
         pageWidth = w;
+        pageHeight = h;
         try {
-            if (prefs.getInt("pg_w", -1) == w) {
+            if (prefs.getInt("pg_w", -1) == w && prefs.getInt("pg_h", -1) == h) {
                 float sp = prefs.getFloat("pg_sp", 0f);
                 int lh = prefs.getInt("pg_lh", 0);
                 if (sp > 0f && lh > 0) { pageSp = sp; pageLineH = lh; return; }
@@ -1849,7 +1860,8 @@ public class MainActivity extends Activity {
             }
             pageSp = sp;
             pageLineH = layoutLineHeight(makeLayout(text, pageSp, textW), pageSp);
-            prefs.edit().putInt("pg_w", w).putFloat("pg_sp", pageSp).putInt("pg_lh", pageLineH).apply();
+            prefs.edit().putInt("pg_w", w).putInt("pg_h", h)
+                    .putFloat("pg_sp", pageSp).putInt("pg_lh", pageLineH).apply();
         } catch (Throwable t) {
             pageSp = 15f;
             pageLineH = 0;
