@@ -1887,7 +1887,7 @@ public class MainActivity extends Activity {
 
     // ---------- more menu ----------
     View aboutView() {
-        LinearLayout page = pageWithHeader("عن صاحب التطبيق", null);
+        LinearLayout page = pageWithHeader("عن التطبيق", null);
         LinearLayout body = column();
         page.addView(body);
         LinearLayout c = card();
@@ -1896,9 +1896,6 @@ public class MainActivity extends Activity {
         msg.setGravity(Gravity.START);
         msg.setLineSpacing(dp(4), 1.6f);
         c.addView(msg);
-        TextView name = tv(Content.ABOUT_NAME, 14, GREEN, true);
-        name.setPadding(0, dp(18), 0, 0);
-        c.addView(name);
         body.addView(c);
         return scroll(page);
     }
@@ -1916,7 +1913,7 @@ public class MainActivity extends Activity {
             {"المستويات والإنجازات", "مستواك الحالي وإنجازاتك"},
             {"حصاد أمس", "ملخص عباداتك أمس"},
             {"الإعدادات", "المدينة والمواقيت والإشعارات والنقاط والنسخ الاحتياطي"},
-            {"عن صاحب التطبيق", "كلمة من طارق السيد"},
+            {"عن التطبيق", "كلمة عن التطبيق"},
         };
         for (int i = 0; i < items.length; i++) {
             final int idx = i;

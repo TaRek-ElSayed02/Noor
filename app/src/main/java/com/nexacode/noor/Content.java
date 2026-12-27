@@ -17,9 +17,8 @@ public class Content {
         public Section(String title, Dhikr[] items) { this.title = title; this.items = items; }
     }
 
-    /** نص «عن صاحب التطبيق» — عدّل هذين السطرين فقط عند تغيير الصياغة. */
+    /** نص «عن التطبيق» — عدّل هذا السطر فقط عند تغيير الصياغة. */
     public static final String ABOUT_TEXT = "التطبيق ده صدقة جارية، عني وعن عائلتي وعن زوجتي. اللهم اجعله في ميزان حسناتهم، وانفع به كل من يستخدمه.";
-    public static final String ABOUT_NAME = "طارق السيد";
 
     public static final Section[] ADHKAR = {
         new Section("أذكار الصباح", new Dhikr[]{
