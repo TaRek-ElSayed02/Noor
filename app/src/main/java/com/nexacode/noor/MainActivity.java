@@ -31,6 +31,9 @@ import android.os.Vibrator;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
+import android.text.StaticLayout;
+import android.text.TextDirectionHeuristics;
+import android.text.TextPaint;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
@@ -1679,7 +1682,7 @@ public class MainActivity extends Activity {
                 showPage(area, p, delta, juzLbl);
             }
         };
-        area.builder = this::pageView;
+        area.builder = this::buildMushafPage;
         area.turner = pager;
 
         int[] fv = verseAt(pageFirstVerse(first));
@@ -1690,16 +1693,17 @@ public class MainActivity extends Activity {
         showPage(area, first, 0, juzLbl);
         root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
         area.post(() -> {
-            float before = gridSp;
-            ensureGrid(area.getWidth());
-            if (gridSp != before && cur[0] == first) showPage(area, first, 0, juzLbl);
+            float before = pageSp;
+            ensurePageMetrics(area.getWidth(), area.getHeight());
+            if (pageSp != before && cur[0] == first) showPage(area, first, 0, juzLbl);
         });
         return root;
     }
 
     /** Renders one mushaf page into the swipe area, remembers the position, notes juz/hizb changes. */
+    /** Renders one mushaf page into the swipe area, remembers the position, notes juz/hizb changes. */
     void showPage(SwipeArea area, int page, int slide, TextView juzLbl) {
-        final PageViews pv = pageView(page);
+        final View pv = buildMushafPage(page);
         area.showPage(pv, page, area.fromDrag ? 0 : slide);
         area.fromDrag = false;
         prefs.edit().putInt("last_page", page).apply();
@@ -1713,219 +1717,286 @@ public class MainActivity extends Activity {
         if (juzLbl != null) juzLbl.setText("الجزء " + ar(jz));
     }
 
-    /** One fixed grid for every page: the same font size and line height, fifteen lines a page. */
+    // ---------- the printed page ----------
+    static final int PAGE_BG = 0xFFFBF7EE;      // warm off-white paper
+    static final int PAGE_INK = 0xFF17181A;     // near black
+    static final int PAGE_QUIET = 0xFF8A8578;   // quiet brown-grey
+    static final int PAGE_BAND = 0xFFF1F6F3;
     static final int GRID_LINES = 15;
-    /** Used until (and if) the measurement succeeds, so the reader always renders. */
-    static final float SAFE_SP = 14f;
+    static final String BASMALA = "\u0628\u0650\u0633\u0652\u0645\u0650 \u0671\u0644\u0644\u064e\u0651\u0647\u0650 \u0671\u0644\u0631\u064e\u0651\u062d\u0652\u0645\u064e\u0670\u0646\u0650 \u0671\u0644\u0631\u064e\u0651\u062d\u0650\u064a\u0645\u0650";
+    /** The page that binds the one font size: most letters per available line. */
+    static final int BINDING_PAGE = 77;
+    static final int BINDING_LINES = 12;
 
-    float gridSp = SAFE_SP;
-    int gridLineH = 0;
-    int gridWidth = -1;
+    float pageSp = 15f;
+    int pageLineH = 0;
+    int pageWidth = -1;
 
-    TextView gridProbe() {
-        TextView t = new TextView(this);
-        t.setTextDirection(View.TEXT_DIRECTION_RTL);
-        try { t.setTypeface(getResources().getFont(R.font.amiri)); }
-        catch (Exception ignored) { t.setTypeface(face(false)); }
-        t.setLineSpacing(dp(9), 1.0f);
-        if (Build.VERSION.SDK_INT >= 26) t.setJustificationMode(1);
+    int mushafTopRowH() { return dp(26); }
+    int mushafBandH() { return dp(36); }
+    int mushafBasmalaH() { return dp(34); }
+    int mushafFooterH() { return dp(26); }
+
+    int mushafBodyTop(int page) {
+        boolean band = pageStartsSurah(page);
+        return mushafTopRowH() + (band ? mushafBandH() + mushafBasmalaH() : 0);
+    }
+
+    int mushafBodyHeight(int h, int page) {
+        return Math.max(dp(40), h - mushafBodyTop(page) - mushafFooterH());
+    }
+
+    boolean pageStartsSurah(int page) { return verseAt(pageFirstVerse(page))[1] == 1; }
+
+    /** The basmala taken off the front of a surah's first ayah, so it can sit on its own line. */
+    String withoutBasmala(String text) {
+        String t = text == null ? "" : text;
+        if (t.startsWith(BASMALA)) return t.substring(BASMALA.length()).trim();
         return t;
     }
 
-    /** The page's text alone, used to count how many lines it needs at a given size. */
-    String pagePlainText(int page) {
-        StringBuilder b = new StringBuilder();
+    /**
+     * One page's text as a single spannable block: verses running together, each ending in the
+     * end-of-ayah rosette U+06DD carrying its number, in the app accent. Offsets are recorded so a
+     * long press can find the verse under the finger.
+     */
+    SpannableStringBuilder pageText(int page, ArrayList<int[]> spans) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
         int from = pageFirstVerse(page), to = pageEndVerse(page);
         for (int k = from; k < to; k++) {
             int[] v = verseAt(k);
-            b.append(quran.get(v[0] - 1).get(v[1] - 1)).append(" \ufd3f").append(ar(v[1])).append("\ufd3e ");
+            if (v[1] == 1 && k != from) {
+                int st0 = sb.length();
+                sb.append("\n\u0633\u0648\u0631\u0629 ").append(Content.SURAHS[v[0] - 1]).append("\n");
+                sb.setSpan(new StyleSpan(Typeface.BOLD), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(GREEN), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            String text = quran.get(v[0] - 1).get(v[1] - 1);
+            if (v[1] == 1 && v[0] != 1) text = withoutBasmala(text);
+            int st = sb.length();
+            sb.append(text);
+            int mk = sb.length();
+            sb.append("\u06dd").append(ar(v[1])).append(" ");
+            sb.setSpan(new ForegroundColorSpan(GREEN), mk, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            spans.add(new int[]{v[0], v[1], st});
         }
-        return b.toString();
+        return sb;
     }
 
-    int linesAt(TextView probe, String text, float sp, int width) {
-        probe.setTextSize(sp);
-        probe.setText(text);
-        probe.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, width), View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        Layout l = probe.getLayout();
-        return l == null ? 0 : l.getLineCount();
+    float spToPx(float sp) { return sp * getResources().getDisplayMetrics().scaledDensity; }
+
+    StaticLayout makeLayout(CharSequence text, float sp, int width) {
+        TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(PAGE_INK);
+        tp.setTextSize(spToPx(sp));
+        try { tp.setTypeface(getResources().getFont(R.font.amiri)); }
+        catch (Exception ignored) { tp.setTypeface(face(false)); }
+        StaticLayout.Builder b = StaticLayout.Builder
+                .obtain(text, 0, text.length(), tp, Math.max(1, width))
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setIncludePad(false)
+                .setLineSpacing(0f, 1.0f)
+                .setTextDirection(TextDirectionHeuristics.RTL);
+        if (Build.VERSION.SDK_INT >= 26) b.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD);
+        return b.build();
+    }
+
+    int layoutLineHeight(StaticLayout l, float sp) {
+        if (l == null || l.getLineCount() == 0) return Math.max(1, Math.round(spToPx(sp) * 1.9f));
+        return Math.max(1, l.getLineBottom(0) - l.getLineTop(0));
     }
 
     /**
-     * Picks the one font size every page uses: the largest size at which the heaviest page still
-     * fits fifteen lines. Measured once for a given width and cached, one page and five candidate
-     * sizes at most, and any failure just leaves the safe size in place. Nothing here may throw.
+     * Picks the one font size and line height every page uses: the largest size at which the
+     * heaviest page still fits its line budget and fifteen lines still fit the screen. Measured on
+     * one page only, cached per width, and any failure leaves the safe size in place.
      */
-    void ensureGrid(int viewportW) {
-        if (viewportW <= 0) return;
-        if (gridWidth == viewportW && gridSp > 0f) return;
-        gridWidth = viewportW;
+    void ensurePageMetrics(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        if (pageWidth == w && pageSp > 0f && pageLineH > 0) return;
+        pageWidth = w;
         try {
-            if (prefs.getInt("grid_w", -1) == viewportW) {
-                float cached = prefs.getFloat("grid_sp", 0f);
-                if (cached > 0f) {
-                    gridSp = cached;
-                    gridLineH = prefs.getInt("grid_line_h", dp(24));
-                    return;
-                }
+            if (prefs.getInt("pg_w", -1) == w) {
+                float sp = prefs.getFloat("pg_sp", 0f);
+                int lh = prefs.getInt("pg_lh", 0);
+                if (sp > 0f && lh > 0) { pageSp = sp; pageLineH = lh; return; }
             }
-            int textW = viewportW - dp(60);
-            if (textW <= 0) return;
-            String text = pagePlainText(552);   // the page carrying the most text
-            TextView probe = gridProbe();
-            float[] candidates = {18f, 16f, 14f, 12f, 11f};
-            float chosen = SAFE_SP;
-            for (float c : candidates) {
-                if (linesAt(probe, text, c, textW) <= GRID_LINES) { chosen = c; break; }
+            int textW = w - 2 * dp(14);
+            int bodyH = mushafBodyHeight(h, BINDING_PAGE);
+            ArrayList<int[]> spans = new ArrayList<>();
+            CharSequence text = pageText(BINDING_PAGE, spans);
+            StaticLayout l0 = makeLayout(text, 20f, textW);
+            int lines0 = Math.max(1, l0.getLineCount());
+            float sp = 20f * BINDING_LINES / lines0;
+            sp = Math.max(10f, Math.min(24f, sp));
+            for (int i = 0; i < 4; i++) {
+                StaticLayout l = makeLayout(text, sp, textW);
+                int lh = layoutLineHeight(l, sp);
+                if (l.getLineCount() <= BINDING_LINES && lh * GRID_LINES <= bodyH) break;
+                sp *= 0.93f;
             }
-            gridSp = chosen;
-            probe.setTextSize(gridSp);
-            probe.setText(text);
-            probe.measure(View.MeasureSpec.makeMeasureSpec(textW, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            Layout l = probe.getLayout();
-            gridLineH = (l != null && l.getLineCount() > 0) ? (l.getLineBottom(0) - l.getLineTop(0)) : dp(24);
-            prefs.edit().putInt("grid_w", viewportW).putFloat("grid_sp", gridSp)
-                    .putInt("grid_line_h", gridLineH).apply();
+            pageSp = Math.max(9f, sp);
+            pageLineH = layoutLineHeight(makeLayout(text, pageSp, textW), pageSp);
+            prefs.edit().putInt("pg_w", w).putFloat("pg_sp", pageSp).putInt("pg_lh", pageLineH).apply();
         } catch (Throwable t) {
-            gridSp = SAFE_SP;
-            gridLineH = dp(24);
+            pageSp = 15f;
+            pageLineH = 0;
         }
     }
 
-    /** Every page card is exactly this tall: padding, one surah banner slot, and fifteen lines. */
-    int gridCardHeight() { return dp(16) + dp(34) + GRID_LINES * (gridLineH > 0 ? gridLineH : dp(24)); }
-
-    /** One page, with a plain-text fallback so a rendering failure can never crash the reader. */
-    PageViews pageView(final int page) {
+    View buildMushafPage(int page) {
         try {
-            return buildPage(page);
+            return new MushafPage(page);
         } catch (Throwable t) {
-            return plainPage(page);
+            TextView tv = new TextView(this);
+            tv.setBackgroundColor(PAGE_BG);
+            tv.setTextColor(PAGE_INK);
+            tv.setTextSize(15f);
+            tv.setPadding(dp(16), dp(16), dp(16), dp(16));
+            try { tv.setText(pageText(page, new ArrayList<>())); } catch (Throwable ignored) { tv.setText(""); }
+            return tv;
         }
     }
 
-    /** Last-resort page: the page's text, unformatted, at the safe size. */
-    PageViews plainPage(final int page) {
-        PageViews out = new PageViews();
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        TextView tv = new TextView(this);
-        try { tv.setText(pagePlainText(page)); } catch (Throwable ignored) { tv.setText(""); }
-        tv.setTextSize(SAFE_SP);
-        tv.setTextColor(INK);
-        tv.setTextDirection(View.TEXT_DIRECTION_RTL);
-        tv.setPadding(dp(18), dp(18), dp(18), dp(18));
-        sv.addView(tv);
-        out.scroll = sv;
-        out.card = null;
-        return out;
-    }
+    /**
+     * One mushaf page drawn as a single laid-out text block on the page itself: quiet top row,
+     * decorated surah band and basmala when a surah begins here, the verses justified across the
+     * width, and the page number at the foot.
+     */
+    class MushafPage extends View {
+        final int page;
+        StaticLayout layout;
+        CharSequence text;
+        int[] segStart = new int[0];
+        int[] segSurah = new int[0];
+        int[] segAyah = new int[0];
+        boolean band, basmala;
+        String surahName = "";
+        final GestureDetector gesture;
 
-    PageViews buildPage(final int page) {
-        final PageViews out = new PageViews();
-        final ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(CARD, 18));
-        card.setPadding(dp(18), dp(4), dp(18), dp(12));
-        card.setMinimumHeight(gridCardHeight());
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-        plp.setMargins(dp(12), dp(2), dp(12), dp(8));
-        card.setLayoutParams(plp);
-
-        // One banner slot on every page, so the text starts at the same height everywhere.
-        LinearLayout slot = new LinearLayout(this);
-        slot.setOrientation(LinearLayout.HORIZONTAL);
-        slot.setGravity(Gravity.CENTER);
-        slot.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(34)));
-        card.addView(slot);
-
-        int from = pageFirstVerse(page), to = pageEndVerse(page);
-        int i = from;
-        while (i < to) {
-            final int surah = verseAt(i)[0];
-            int j = i;
-            while (j < to && verseAt(j)[0] == surah) j++;
-
-            SpannableStringBuilder sb = new SpannableStringBuilder();
-            // The surah name appears only where a surah really begins, never on a page it merely
-            // runs onto. The page's first surah gets the pill in the fixed slot; any further surah
-            // starting on the same page gets an accent line inside the text, so every page keeps
-            // the same height.
-            if (verseAt(i)[1] == 1) {
-                if (i == from) {
-                    TextView bt = tv("سورة " + Content.SURAHS[surah - 1], 14, GREEN2, true);
-                    bt.setGravity(Gravity.CENTER);
-                    bt.setBackground(rounded(SOFT, 11));
-                    bt.setPadding(dp(16), dp(6), dp(16), dp(6));
-                    slot.addView(bt);
-                } else {
-                    int st0 = sb.length();
-                    sb.append("\nسورة ").append(Content.SURAHS[surah - 1]).append("\n");
-                    sb.setSpan(new StyleSpan(Typeface.BOLD), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.setSpan(new ForegroundColorSpan(GREEN2), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
+        MushafPage(int page) {
+            super(MainActivity.this);
+            this.page = page;
+            setBackgroundColor(PAGE_BG);
+            band = pageStartsSurah(page);
+            if (band) {
+                int[] fv = verseAt(pageFirstVerse(page));
+                surahName = Content.SURAHS[fv[0] - 1];
+                String first = quran.get(fv[0] - 1).get(fv[1] - 1);
+                basmala = fv[0] != 1 && first.startsWith(BASMALA);
             }
-            final ArrayList<int[]> verses = new ArrayList<>();
-            for (int k = i; k < j; k++) {
-                int a = verseAt(k)[1];
-                String text = quran.get(surah - 1).get(a - 1);
-                int st = sb.length();
-                sb.append(text);
-                int sepStart = sb.length();
-                sb.append(" ﴿").append(ar(a)).append("﴾ ");
-                sb.setSpan(new ForegroundColorSpan(GREEN2), sepStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new RelativeSizeSpan(0.72f), sepStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                verses.add(new int[]{surah, a, st, sb.length()});
-            }
-
-            final TextView body = new TextView(this);
-            body.setText(sb);
-            body.setTextSize(gridSp > 0f ? gridSp : 15f);
-            body.setTextColor(INK);
-            try { body.setTypeface(getResources().getFont(R.font.amiri)); }
-            catch (Exception ignored) { body.setTypeface(face(false)); }
-            body.setLineSpacing(dp(9), 1.0f);
-            body.setGravity(Gravity.RIGHT);
-            body.setTextDirection(View.TEXT_DIRECTION_RTL);
-            body.setPadding(0, dp(4), 0, dp(10));
-            if (Build.VERSION.SDK_INT >= 26) body.setJustificationMode(1);
-
-            final float[] touch = new float[]{-1f, -1f};
-            body.setOnTouchListener((v, e) -> {
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                    touch[0] = e.getX();
-                    touch[1] = e.getY();
-                }
-                return false;
+            gesture = new GestureDetector(MainActivity.this, new GestureDetector.SimpleOnGestureListener() {
+                @Override public void onLongPress(MotionEvent e) { pickVerse(e.getX(), e.getY()); }
             });
-            body.setOnLongClickListener(v -> {
-                Layout lay = body.getLayout();
-                if (lay == null) return false;
-                int line = lay.getLineForVertical(Math.max(0, Math.min(lay.getHeight() - 1, Math.round(touch[1]))));
-                int off = lay.getOffsetForHorizontal(line, Math.max(0f, touch[0]));
-                int[] hit = verses.get(verses.size() - 1);
-                for (int[] r : verses) if (off >= r[2] && off < r[3]) { hit = r; break; }
-                verseMenu(hit[0], hit[1]);
-                return true;
-            });
-            card.addView(body);
-            out.bodies.add(body);
-            i = j;
         }
 
-        LinearLayout holder = new LinearLayout(this);
-        holder.setOrientation(LinearLayout.VERTICAL);
-        holder.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
-        holder.addView(card);
-        sv.addView(holder, new ScrollView.LayoutParams(-1, -1));
-        out.scroll = sv;
-        out.card = card;
-        return out;
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            build(w, h);
+        }
+
+        void build(int w, int h) {
+            try {
+                if (w <= 0 || h <= 0) return;
+                ArrayList<int[]> spans = new ArrayList<>();
+                text = pageText(page, spans);
+                layout = makeLayout(text, pageSp, w - 2 * dp(14));
+                segStart = new int[spans.size()];
+                segSurah = new int[spans.size()];
+                segAyah = new int[spans.size()];
+                for (int i = 0; i < spans.size(); i++) {
+                    segStart[i] = spans.get(i)[2];
+                    segSurah[i] = spans.get(i)[0];
+                    segAyah[i] = spans.get(i)[1];
+                }
+            } catch (Throwable t) {
+                layout = null;
+            }
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setTypeface(face(false));
+            p.setTextSize(dp(11));
+            p.setColor(PAGE_QUIET);
+            int[] fv = verseAt(pageFirstVerse(page));
+            c.drawText("الجزء " + ar(juzOf(fv[0], fv[1])), dp(14), dp(18), p);
+            String top = band ? "سورة " + surahName : "سورة " + Content.SURAHS[fv[0] - 1];
+            p.setTextAlign(Paint.Align.RIGHT);
+            c.drawText(top, w - dp(14), dp(18), p);
+
+            if (band) {
+                float topY = mushafTopRowH();
+                RectF r = new RectF(dp(14), topY, w - dp(14), topY + mushafBandH());
+                Paint bandPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bandPaint.setColor(PAGE_BAND);
+                c.drawRoundRect(r, dp(6), dp(6), bandPaint);
+                Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+                line.setStyle(Paint.Style.STROKE);
+                line.setStrokeWidth(dp(1));
+                line.setColor(GREEN);
+                c.drawRoundRect(r, dp(6), dp(6), line);
+                RectF r2 = new RectF(r.left + dp(4), r.top + dp(4), r.right - dp(4), r.bottom - dp(4));
+                c.drawRoundRect(r2, dp(4), dp(4), line);
+                Paint d = new Paint(Paint.ANTI_ALIAS_FLAG);
+                d.setColor(GREEN);
+                float cy = (r.top + r.bottom) / 2f;
+                for (int side = 0; side < 2; side++) {
+                    float cx = side == 0 ? r.left + dp(18) : r.right - dp(18);
+                    c.save();
+                    c.rotate(45f, cx, cy);
+                    c.drawRect(cx - dp(4), cy - dp(4), cx + dp(4), cy + dp(4), d);
+                    c.restore();
+                }
+                Paint bt = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bt.setTypeface(face(true));
+                bt.setTextSize(dp(19));
+                bt.setColor(GREEN);
+                bt.setTextAlign(Paint.Align.CENTER);
+                c.drawText("سورة " + surahName, w / 2f, cy + dp(6), bt);
+
+                if (basmala) {
+                    Paint bp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    try { bp.setTypeface(getResources().getFont(R.font.amiri)); } catch (Exception ignored) { }
+                    bp.setTextSize(spToPx(pageSp) * 1.15f);
+                    bp.setColor(PAGE_INK);
+                    bp.setTextAlign(Paint.Align.CENTER);
+                    c.drawText(BASMALA, w / 2f, r.bottom + dp(24), bp);
+                }
+            }
+
+            if (layout != null) {
+                c.save();
+                c.translate(dp(14), mushafBodyTop(page));
+                layout.draw(c);
+                c.restore();
+            }
+
+            Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            try { fp.setTypeface(getResources().getFont(R.font.amiri)); } catch (Exception ignored) { }
+            fp.setTextSize(dp(11));
+            fp.setColor(PAGE_QUIET);
+            fp.setTextAlign(Paint.Align.CENTER);
+            c.drawText(ar(page), w / 2f, h - dp(8), fp);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            gesture.onTouchEvent(e);
+            return true;
+        }
+
+        void pickVerse(float x, float y) {
+            if (layout == null || segStart.length == 0) return;
+            int ly = (int) (y - mushafBodyTop(page));
+            if (ly < 0 || ly > layout.getHeight()) return;
+            int line = layout.getLineForVertical(Math.min(ly, Math.max(0, layout.getHeight() - 1)));
+            int off = layout.getOffsetForHorizontal(line, Math.max(0f, x - dp(14)));
+            int idx = 0;
+            for (int i = 0; i < segStart.length; i++) if (off >= segStart[i]) idx = i;
+            verseMenu(segSurah[idx], segAyah[idx]);
+        }
     }
 
     /** The page stack: the page follows the finger and settles into place.
@@ -1934,7 +2005,7 @@ public class MainActivity extends Activity {
      *  turns pages; vertical drags scroll the page and a finger that stays put opens the verse
      *  menu. */
     class SwipeArea extends FrameLayout {
-        interface PageBuilder { PageViews build(int page); }
+        interface PageBuilder { View build(int page); }
 
         PageBuilder builder;
         Pager turner;
@@ -1953,9 +2024,9 @@ public class MainActivity extends Activity {
             slop = ViewConfiguration.get(c).getScaledTouchSlop();
         }
 
-        void showPage(final PageViews pv, final int pageNo, final int slide) {
+        void showPage(final View pv, final int pageNo, final int slide) {
             removeAllViews();
-            current = pv.scroll;
+            current = pv;
             incoming = null;
             pendingDir = 0;
             locked = false;
@@ -1983,8 +2054,8 @@ public class MainActivity extends Activity {
             pendingDir = dx > 0 ? 1 : -1;   // forward = swipe right
             int ni = page + pendingDir;
             if (builder != null && ni >= 1 && ni <= MUSHAF_PAGES) {
-                PageViews pv = builder.build(ni);
-                incoming = pv.scroll;
+                View pv = builder.build(ni);
+                incoming = pv;
                 addView(incoming, new FrameLayout.LayoutParams(-1, -1));
                 incoming.setTranslationX(pendingDir > 0 ? -getWidth() : getWidth());
             }
