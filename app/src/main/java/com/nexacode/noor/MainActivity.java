@@ -279,10 +279,7 @@ public class MainActivity extends Activity {
             case 1: currentScreen = this::trackerView; break;
             case 2: currentScreen = this::nawafilView; break;
             case 3:
-                currentScreen = () -> {
-                    int lj = prefs.getInt("last_juz", 0);
-                    return lj > 0 ? juzView(lj) : juzView(1);
-                };
+                currentScreen = () -> mushafView(savedPage());
                 break;
             default: currentScreen = this::moreView; break;
         }
@@ -334,6 +331,8 @@ public class MainActivity extends Activity {
         l.setPadding(0, dp(8), 0, dp(16));
         return l;
     }
+    TextView headerSub;
+
     LinearLayout header(String title, String subtitle) {
         LinearLayout h = new LinearLayout(this);
         h.setOrientation(LinearLayout.HORIZONTAL);
@@ -353,10 +352,12 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(tv(title, 21, INK, true));
+        headerSub = null;
         if (subtitle != null) {
             TextView sub = tv(subtitle, 12, MUTED, false);
             sub.setPadding(0, dp(3), 0, 0);
             col.addView(sub);
+            headerSub = sub;
         }
         h.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
         return h;
@@ -1434,9 +1435,9 @@ public class MainActivity extends Activity {
         search.setOnClickListener(v -> open(() -> quranSearchView()));
         body.addView(search);
 
-        int lastJuz = prefs.getInt("last_juz", 0);
+        int lastPage = prefs.getInt("last_page", 0);
         int lastSurah = prefs.getInt("last_surah", 0);
-        if (lastJuz > 0 || lastSurah > 0) {
+        if (lastPage > 0 || lastSurah > 0) {
             LinearLayout cont = card();
             LinearLayout cr = rowWrap();
             TextView icon = tv("📖", 16, GREEN, false);
@@ -1447,8 +1448,8 @@ public class MainActivity extends Activity {
             cc.setOrientation(LinearLayout.VERTICAL);
             cc.setPadding(dp(12), 0, dp(12), 0);
             cc.addView(tv("متابعة القراءة", 11, MUTED, false));
-            if (lastJuz > 0) {
-                cc.addView(tv("الجزء " + ar(lastJuz) + " · صفحة " + ar(pageNumberOf(lastJuz, Math.max(0, Math.min(PAGES_PER_JUZ - 1, prefs.getInt("last_juz_page", 0))))), 15, INK, true));
+            if (lastPage > 0) {
+                cc.addView(tv("صفحة " + ar(lastPage) + " من " + ar(MUSHAF_PAGES), 15, INK, true));
             } else {
                 cc.addView(tv("سورة " + Content.SURAHS[lastSurah - 1] + " · الآية " + ar(prefs.getInt("last_ayah", 1)), 15, INK, true));
             }
@@ -1456,8 +1457,8 @@ public class MainActivity extends Activity {
             TextView ch = tv("‹", 20, GREEN, true);
             cr.addView(ch);
             cont.addView(cr);
-            final int ls = lastSurah, lj = lastJuz;
-            cont.setOnClickListener(v -> open(() -> lj > 0 ? juzView(lj) : readerAt(ls, prefs.getInt("last_ayah", 1))));
+            final int ls = lastSurah, lp = lastPage;
+            cont.setOnClickListener(v -> open(() -> lp > 0 ? mushafView(lp) : readerAt(ls, prefs.getInt("last_ayah", 1))));
             body.addView(cont);
         }
 
@@ -1500,8 +1501,8 @@ public class MainActivity extends Activity {
         return scroll(page);
     }
 
-    // ---------- mushaf: paged reading per juz ----------
-    static final int PAGES_PER_JUZ = 20;
+    // ---------- mushaf: the 604-page Madani mushaf ----------
+    static final int MUSHAF_PAGES = 604;
 
     /** 345 -> "٣٤٥" (Arabic-Indic digits, so numbers read like the mushaf). */
     String ar(int n) {
@@ -1540,12 +1541,6 @@ public class MainActivity extends Activity {
 
     int lastJuzShown = -1, lastHizbShown = -1;
 
-    /** One juz: its verses in order, plus the page split (boundaries always fall between verses). */
-    static class JuzData {
-        ArrayList<int[]> verses = new ArrayList<>(); // {surah, ayah, chars}
-        ArrayList<int[]> pages = new ArrayList<>();  // {firstVerse, endExclusive}
-    }
-
     interface Pager { void turn(int delta); }
 
     /** The views of one rendered page, so the text can be shrunk to fit one screen. */
@@ -1555,79 +1550,94 @@ public class MainActivity extends Activity {
         ArrayList<TextView> bodies = new ArrayList<>();
     }
 
-    final java.util.HashMap<Integer, JuzData> juzCache = new java.util.HashMap<>();
+    /** Global mushaf index (0-based) of the first verse of each surah; [114] holds the total. */
+    int[] surahStart;
 
-    JuzData juzData(int juz) {
-        JuzData cached = juzCache.get(juz);
-        if (cached != null) return cached;
-        JuzData d = new JuzData();
-        int idx = juz - 1;
-        int sFirst = Content.JUZ_STARTS[idx][0], aFirst = Content.JUZ_STARTS[idx][1];
-        int sLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][0] : 114;
-        int aLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][1] : quran.get(113).size() + 1;
-        int total = 0;
-        for (int s = sFirst; s <= sLast; s++) {
-            int from = (s == sFirst) ? aFirst : 1;
-            int to = (s == sLast) ? aLast - 1 : quran.get(s - 1).size();
-            for (int a = from; a <= to; a++) {
-                int len = quran.get(s - 1).get(a - 1).length() + 5;
-                d.verses.add(new int[]{s, a, len});
-                total += len;
-            }
+    void buildVerseIndex() {
+        if (surahStart != null) return;
+        surahStart = new int[115];
+        int acc = 0;
+        for (int s = 0; s < 114; s++) {
+            surahStart[s] = acc;
+            acc += quran.get(s).size();
         }
-        int target = Math.max(1, total / PAGES_PER_JUZ);
-        int i = 0;
-        for (int p = 0; p < PAGES_PER_JUZ && i < d.verses.size(); p++) {
-            int start = i, acc = 0;
-            int pagesLeft = PAGES_PER_JUZ - p;
-            while (i < d.verses.size()) {
-                int len = d.verses.get(i)[2];
-                int versesLeft = d.verses.size() - i;
-                if (acc > 0 && acc + len > target && versesLeft > pagesLeft) break;
-                acc += len;
-                i++;
-            }
-            d.pages.add(new int[]{start, i});
-        }
-        juzCache.put(juz, d);
-        return d;
+        surahStart[114] = acc;
     }
 
-    int pageNumberOf(int juz, int pageIdx) { return (juz - 1) * PAGES_PER_JUZ + pageIdx + 1; }
+    int totalVerses() { return surahStart[114]; }
 
-    /** Opens the reader at the page that holds a given verse. */
+    int verseIndex(int surah, int ayah) { return surahStart[surah - 1] + (ayah - 1); }
+
+    /** The verse at a global index, as {surah, ayah}. */
+    int[] verseAt(int idx) {
+        int lo = 0, hi = 113;
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (surahStart[mid] <= idx) lo = mid; else hi = mid - 1;
+        }
+        return new int[]{lo + 1, idx - surahStart[lo] + 1};
+    }
+
+    /** Which of the 604 Madani pages holds a verse. */
+    int pageOfVerse(int surah, int ayah) {
+        int idx = verseIndex(surah, ayah);
+        int lo = 0, hi = MUSHAF_PAGES - 1, ans = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            if (Content.PAGE_STARTS[mid] <= idx) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        return ans + 1;
+    }
+
+    int pageFirstVerse(int page) {
+        return Content.PAGE_STARTS[Math.max(0, Math.min(MUSHAF_PAGES - 1, page - 1))];
+    }
+
+    int pageEndVerse(int page) {
+        return page < MUSHAF_PAGES ? Content.PAGE_STARTS[page] : totalVerses();
+    }
+
+    /** The reader, opened at the page that holds a given verse. */
     View readerAt(int surah, int ayah) {
-        int jz = juzOf(surah, ayah);
-        JuzData d = juzData(jz);
-        int idx = -1;
-        for (int k = 0; k < d.verses.size(); k++) {
-            int[] v = d.verses.get(k);
-            if (v[0] == surah && v[1] == ayah) { idx = k; break; }
-        }
-        int page = 0;
-        if (idx >= 0) {
-            for (int p = 0; p < d.pages.size(); p++) {
-                if (idx >= d.pages.get(p)[0] && idx < d.pages.get(p)[1]) { page = p; break; }
-            }
-        }
-        return juzView(jz, page);
+        loadQuran();
+        buildVerseIndex();
+        return mushafView(pageOfVerse(surah, ayah));
     }
 
-    /** Mushaf reading of one juz: real pages, turned by swiping the page. */
-    View juzView(int juz) { return juzView(juz, -1); }
-
-    View juzView(int juz, int startPage) {
+    /** The reader, opened at the first page of a juz. */
+    View juzView(int juz) {
         loadQuran();
-        final int jn = Math.max(1, Math.min(30, juz));
-        final JuzData d = juzData(jn);
-        final int pageCount = d.pages.size();
-        final int sFirst = Content.JUZ_STARTS[jn - 1][0];
-        final int aFirst = Content.JUZ_STARTS[jn - 1][1];
+        buildVerseIndex();
+        int j = Math.max(1, Math.min(30, juz));
+        return mushafView(pageOfVerse(Content.JUZ_STARTS[j - 1][0], Content.JUZ_STARTS[j - 1][1]));
+    }
+
+    /** Where he stopped reading, as a real mushaf page. */
+    int savedPage() {
+        int p = prefs.getInt("last_page", 0);
+        if (p >= 1 && p <= MUSHAF_PAGES) return p;
+        loadQuran();
+        buildVerseIndex();
+        int j = prefs.getInt("last_juz", 0);
+        if (j >= 1 && j <= 30) return pageOfVerse(Content.JUZ_STARTS[j - 1][0], Content.JUZ_STARTS[j - 1][1]);
+        return 1;
+    }
+
+    String juzLabel(int page) {
+        int[] fv = verseAt(pageFirstVerse(page));
+        return "الجزء " + ar(juzOf(fv[0], fv[1]));
+    }
+
+    /** The mushaf: one real page at a time, turned by swiping the page itself. */
+    View mushafView(int startPage) {
+        loadQuran();
+        buildVerseIndex();
+        final int first = Math.max(1, Math.min(MUSHAF_PAGES, startPage));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout hdr = header("الجزء " + ar(jn),
-                "يبدأ من سورة " + Content.SURAHS[sFirst - 1] + " — الآية " + ar(aFirst));
+        LinearLayout hdr = header("المصحف", juzLabel(first));
+        final TextView juzLbl = headerSub;
         TextView indexChip = tv("فهرس السور", 12, GREEN2, true);
         indexChip.setGravity(Gravity.CENTER);
         indexChip.setBackground(rounded(SOFT, 11));
@@ -1640,84 +1650,43 @@ public class MainActivity extends Activity {
         root.addView(hdr);
 
         final SwipeArea area = new SwipeArea(this);
-
-        LinearLayout barCard = new LinearLayout(this);
-        barCard.setOrientation(LinearLayout.HORIZONTAL);
-        barCard.setGravity(Gravity.CENTER_VERTICAL);
-        barCard.setBackground(rounded(CARD, 14));
-        barCard.setElevation(dp(2));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(50));
-        blp.setMargins(dp(16), dp(2), dp(16), dp(6));
-        barCard.setLayoutParams(blp);
-        final MushafBar bar = new MushafBar(this);
-        bar.setColors(TRACK, GREEN);
-        barCard.addView(bar, new LinearLayout.LayoutParams(0, dp(46), 1));
-        final TextView pageLbl = tv("", 11, MUTED, false);
-        pageLbl.setGravity(Gravity.CENTER);
-        pageLbl.setPadding(dp(10), 0, dp(6), 0);
-        barCard.addView(pageLbl);
-
-        final int savedPage = startPage >= 0 ? startPage
-                : ((prefs.getInt("last_juz", 0) == jn) ? prefs.getInt("last_juz_page", 0) : 0);
-        final int[] cur = new int[]{Math.max(0, Math.min(pageCount - 1, savedPage))};
-        final int[] dir = new int[]{0};
-
+        final int[] cur = new int[]{first};
         final Pager pager = new Pager() {
             @Override public void turn(int delta) {
                 int p = cur[0] + delta;
-                if (p < 0) {
-                    if (jn > 1) {
-                        placeToast("الجزء " + ar(jn - 1));
-                        open(() -> juzView(jn - 1));
-                    }
-                    return;
-                }
-                if (p >= pageCount) {
-                    if (jn < 30) {
-                        placeToast("الجزء " + ar(jn + 1));
-                        open(() -> juzView(jn + 1));
-                    }
-                    return;
-                }
-                dir[0] = delta;
+                if (p < 1) { placeToast("أول المصحف"); return; }
+                if (p > MUSHAF_PAGES) { placeToast("آخر المصحف"); return; }
                 cur[0] = p;
-                refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, this);
+                showPage(area, p, delta, juzLbl);
             }
         };
-
-        area.pageCount = pageCount;
-        area.builder = idx -> pageView(d, jn, idx, pager);
+        area.builder = this::pageView;
         area.turner = pager;
 
-        int[] firstVerse = d.verses.get(d.pages.get(cur[0])[0]);
-        lastJuzShown = juzOf(firstVerse[0], firstVerse[1]);
-        lastHizbShown = hizbOf(firstVerse[0], firstVerse[1]);
+        int[] fv = verseAt(pageFirstVerse(first));
+        lastJuzShown = juzOf(fv[0], fv[1]);
+        lastHizbShown = hizbOf(fv[0], fv[1]);
+        showPage(area, first, 0, juzLbl);
 
-        refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, pager);
-
-        root.addView(barCard);
         root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
         return root;
     }
 
-    void refreshPage(SwipeArea area, JuzData d, int jn, int pageIdx, int[] dir,
-                     TextView pageLbl, MushafBar bar, int pageCount, Pager pager) {
-        int slide = dir[0];
-        dir[0] = 0;
-        final PageViews page = pageView(d, jn, pageIdx, pager);
-        area.showPage(page, pageIdx, area.fromDrag ? 0 : slide);
+    /** Renders one mushaf page into the swipe area, remembers the position, notes juz/hizb changes. */
+    void showPage(SwipeArea area, int page, int slide, TextView juzLbl) {
+        final PageViews pv = pageView(page);
+        area.showPage(pv, page, area.fromDrag ? 0 : slide);
         area.fromDrag = false;
-        bar.setFraction(pageCount <= 1 ? 0f : pageIdx / (float) (pageCount - 1));
-        pageLbl.setText("صفحة " + ar(pageNumberOf(jn, pageIdx)) + " من " + ar(30 * PAGES_PER_JUZ));
-        prefs.edit().putInt("last_juz", jn).putInt("last_juz_page", pageIdx).apply();
-        int[] fv = d.verses.get(d.pages.get(pageIdx)[0]);
+        prefs.edit().putInt("last_page", page).apply();
+        int[] fv = verseAt(pageFirstVerse(page));
+        int jz = juzOf(fv[0], fv[1]);
         int hz = hizbOf(fv[0], fv[1]);
-        if (lastHizbShown != -1 && hz != lastHizbShown && juzOf(fv[0], fv[1]) == lastJuzShown) {
-            placeToast("الحزب " + ar(hz));
-        }
+        if (lastJuzShown != -1 && jz != lastJuzShown) placeToast("الجزء " + ar(jz));
+        else if (lastHizbShown != -1 && hz != lastHizbShown) placeToast("الحزب " + ar(hz));
+        lastJuzShown = jz;
         lastHizbShown = hz;
-        lastJuzShown = juzOf(fv[0], fv[1]);
-        fitPageToScreen(area, page);
+        if (juzLbl != null) juzLbl.setText("الجزء " + ar(jz));
+        fitPageToScreen(area, pv);
     }
 
     /** Shrinks a page's text just enough that the whole page fits on one screen (never below 15sp). */
@@ -1739,7 +1708,7 @@ public class MainActivity extends Activity {
     }
 
     /** One page: verses of this page running together, surah banners and the verse menu. */
-    PageViews pageView(final JuzData d, final int jn, final int pageIdx, final Pager pager) {
+    PageViews pageView(final int page) {
         final PageViews out = new PageViews();
         final ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
@@ -1752,12 +1721,12 @@ public class MainActivity extends Activity {
         plp.setMargins(dp(12), dp(2), dp(12), dp(8));
         card.setLayoutParams(plp);
 
-        int from = d.pages.get(pageIdx)[0], to = d.pages.get(pageIdx)[1];
+        int from = pageFirstVerse(page), to = pageEndVerse(page);
         int i = from;
         while (i < to) {
-            final int surah = d.verses.get(i)[0];
+            final int surah = verseAt(i)[0];
             int j = i;
-            while (j < to && d.verses.get(j)[0] == surah) j++;
+            while (j < to && verseAt(j)[0] == surah) j++;
 
             LinearLayout banner = new LinearLayout(this);
             banner.setOrientation(LinearLayout.HORIZONTAL);
@@ -1773,7 +1742,7 @@ public class MainActivity extends Activity {
             SpannableStringBuilder sb = new SpannableStringBuilder();
             final ArrayList<int[]> verses = new ArrayList<>();
             for (int k = i; k < j; k++) {
-                int a = d.verses.get(k)[1];
+                int a = verseAt(k)[1];
                 String text = quran.get(surah - 1).get(a - 1);
                 int st = sb.length();
                 sb.append(text);
@@ -1820,24 +1789,22 @@ public class MainActivity extends Activity {
         }
 
         sv.addView(card);
-
         out.scroll = sv;
         out.card = card;
         return out;
     }
 
-    /** One juz's pages, turned by dragging sideways. The page follows the finger; a release past
-     *  the threshold finishes the turn, otherwise the page settles back. A leftward drag goes to
-     *  the next page and a rightward drag goes back, like the Quran readers on the Play Store.
-     *  Only this horizontal swipe turns pages; vertical drags scroll the page and a finger that
-     *  stays put still opens the verse menu. */
+    /** The page stack: the page follows the finger and settles into place.
+     *  A rightward drag goes to the next page (the incoming page comes in from the left, the way
+     *  an Arabic mushaf is turned) and a leftward drag goes back. Only this horizontal swipe
+     *  turns pages; vertical drags scroll the page and a finger that stays put opens the verse
+     *  menu. */
     class SwipeArea extends FrameLayout {
-        interface PageBuilder { PageViews build(int pageIdx); }
+        interface PageBuilder { PageViews build(int page); }
 
         PageBuilder builder;
         Pager turner;
-        int pageCount;
-        int index;
+        int page;
         View current;
         View incoming;
         int pendingDir;
@@ -1852,16 +1819,16 @@ public class MainActivity extends Activity {
             slop = ViewConfiguration.get(c).getScaledTouchSlop();
         }
 
-        void showPage(PageViews page, int pageIdx, int slide) {
+        void showPage(PageViews pv, int pageNo, int slide) {
             removeAllViews();
-            current = page.scroll;
+            current = pv.scroll;
             incoming = null;
             pendingDir = 0;
             locked = false;
-            index = pageIdx;
+            page = pageNo;
             addView(current, new FrameLayout.LayoutParams(-1, -1));
             if (slide != 0) {
-                current.setTranslationX(slide > 0 ? dp(46) : -dp(46));
+                current.setTranslationX(slide > 0 ? -dp(46) : dp(46));
                 current.setAlpha(0.5f);
                 current.animate().translationX(0f).alpha(1f).setDuration(180).start();
             }
@@ -1874,16 +1841,14 @@ public class MainActivity extends Activity {
                 if (c != current) removeView(c);
             }
             incoming = null;
-            pendingDir = dx < 0 ? 1 : -1;   // forward = swipe left
-            int ni = index + pendingDir;
-            if (builder != null && ni >= 0 && ni < pageCount) {
+            pendingDir = dx > 0 ? 1 : -1;   // forward = swipe right
+            int ni = page + pendingDir;
+            if (builder != null && ni >= 1 && ni <= MUSHAF_PAGES) {
                 PageViews pv = builder.build(ni);
                 incoming = pv.scroll;
                 addView(incoming, new FrameLayout.LayoutParams(-1, -1));
-                incoming.setTranslationX(pendingDir > 0 ? getWidth() : -getWidth());
+                incoming.setTranslationX(pendingDir > 0 ? -getWidth() : getWidth());
                 fitPageToScreen(this, pv);
-            } else {
-                incoming = null;
             }
         }
 
@@ -1893,7 +1858,7 @@ public class MainActivity extends Activity {
             float shift = incoming == null ? dx * 0.35f : dx;
             shift = Math.max(-w, Math.min(w, shift));
             current.setTranslationX(shift);
-            if (incoming != null) incoming.setTranslationX((pendingDir > 0 ? w : -w) + shift);
+            if (incoming != null) incoming.setTranslationX((pendingDir > 0 ? -w : w) + shift);
         }
 
         void finishTurn() {
@@ -1907,10 +1872,10 @@ public class MainActivity extends Activity {
             current.animate().translationX(dir > 0 ? w : -w).setDuration(150)
                     .setInterpolator(new DecelerateInterpolator())
                     .withEndAction(() -> {
-                        int before = index;
+                        int before = page;
                         if (turner != null) turner.turn(dir);
-                        // Edge of the musaf: no page behind this one, so the page comes back.
-                        if (index == before && current != null) {
+                        // Edge of the mushaf: no page behind this one, so the page comes back.
+                        if (page == before && current != null) {
                             current.animate().translationX(0f).setDuration(160)
                                     .setInterpolator(new DecelerateInterpolator()).start();
                         }
@@ -1930,7 +1895,7 @@ public class MainActivity extends Activity {
             final View inc = incoming;
             incoming = null;
             if (inc != null) {
-                inc.animate().translationX(pendingDir > 0 ? w : -w).setDuration(160)
+                inc.animate().translationX(pendingDir > 0 ? -w : w).setDuration(160)
                         .setInterpolator(new DecelerateInterpolator())
                         .withEndAction(() -> removeView(inc)).start();
             }
@@ -1994,7 +1959,7 @@ public class MainActivity extends Activity {
                     if (t > lastT) velocity = (e.getX() - lastX) / (float) (t - lastT) * 1000f;
                     boolean far = Math.abs(dx) > getWidth() * 0.26f;
                     boolean fast = Math.abs(velocity) > 620f && Math.abs(dx) > dp(18);
-                    boolean dirOk = (dx < 0 ? 1 : -1) == pendingDir;
+                    boolean dirOk = (dx > 0 ? 1 : -1) == pendingDir;
                     if (e.getActionMasked() == MotionEvent.ACTION_UP && dirOk && (far || fast)) finishTurn();
                     else settleBack();
                     locked = false;
