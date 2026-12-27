@@ -1450,7 +1450,7 @@ public class MainActivity extends Activity {
             cr.addView(ch);
             cont.addView(cr);
             final int ls = lastSurah, lj = lastJuz;
-            cont.setOnClickListener(v -> open(() -> lj > 0 ? juzView(lj) : surahView(ls)));
+            cont.setOnClickListener(v -> open(() -> lj > 0 ? juzView(lj) : readerAt(ls, prefs.getInt("last_ayah", 1))));
             body.addView(cont);
         }
 
@@ -1485,66 +1485,11 @@ public class MainActivity extends Activity {
             TextView num = tv(String.valueOf(surah), 11, MUTED, false);
             num.setGravity(Gravity.CENTER);
             row.addView(num, new LinearLayout.LayoutParams(dp(24), -2));
-            row.setOnClickListener(v -> open(() -> surahView(surah)));
+            row.setOnClickListener(v -> open(() -> readerAt(surah, 1)));
             if (i > 0) list.addView(hair());
             list.addView(row);
         }
         body.addView(list);
-        return scroll(page);
-    }
-
-    View surahView(int surah) {
-        loadQuran();
-        LinearLayout page = pageWithHeader("سورة " + Content.SURAHS[surah - 1],
-                quran.get(surah - 1).size() + " آية • اضغط على الآية لحفظ موضعك، واضغط مطولاً للعلامة");
-        LinearLayout body = column(); page.addView(body);
-        Button back = ghostBtn("فهرس السور");
-        back.setOnClickListener(v -> showTab(3));
-        LinearLayout backWrap = card(); backWrap.addView(back); body.addView(backWrap);
-
-        List<String> ayahs = quran.get(surah - 1);
-        for (int i = 0; i < ayahs.size(); i++) {
-            final int ayah = i + 1;
-            LinearLayout c = card();
-            boolean marked = db.isBookmarked(surah, ayah);
-            boolean fav = db.isFavorite("ayah", surah + ":" + ayah);
-            TextView ayahText = tv(ayahs.get(i) + "  ﴿" + ayah + "﴾" + (marked ? "  🔖" : "") + (fav ? "  ⭐" : ""), 21, INK, false);
-            try { if (Build.VERSION.SDK_INT >= 26) ayahText.setTypeface(getResources().getFont(R.font.amiri)); } catch (Exception ignored) {}
-            c.addView(ayahText);
-            c.setOnClickListener(v -> {
-                prefs.edit().putInt("last_surah", surah).putInt("last_ayah", ayah).apply();
-                toast("حُفظ موضعك: " + Content.SURAHS[surah - 1] + " " + ayah);
-            });
-            c.setOnLongClickListener(v -> {
-                new AlertDialog.Builder(this)
-                    .setTitle(Content.SURAHS[surah - 1] + " — آية " + ayah)
-                    .setItems(new String[]{"علامة مرجعية 🔖", "مفضلة ⭐", "حفظ كآخر موضع"}, (dialog, which) -> {
-                        if (which == 0) toast(db.toggleBookmark(surah, ayah) ? "أُضيفت علامة 🔖" : "أُزيلت العلامة");
-                        else if (which == 1) toast(db.toggleFavorite("ayah", surah + ":" + ayah) ? "أُضيفت للمفضلة ⭐" : "أُزيلت من المفضلة");
-                        else {
-                            prefs.edit().putInt("last_surah", surah).putInt("last_ayah", ayah).apply();
-                            toast("حُفظ آخر موضع ✓");
-                        }
-                        open(() -> surahView(surah));
-                    }).show();
-                return true;
-            });
-            body.addView(c);
-        }
-        LinearLayout navRow = card();
-        LinearLayout row = new LinearLayout(this); row.setOrientation(LinearLayout.HORIZONTAL);
-        if (surah > 1) {
-            Button prev = ghostBtn("السورة السابقة");
-            prev.setOnClickListener(v -> open(() -> surahView(surah - 1)));
-            row.addView(prev, new LinearLayout.LayoutParams(0, -2, 1));
-        }
-        if (surah < 114) {
-            Button next = primaryBtn("السورة التالية");
-            next.setOnClickListener(v -> open(() -> surahView(surah + 1)));
-            row.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
-        }
-        navRow.addView(row);
-        body.addView(navRow);
         return scroll(page);
     }
 
@@ -1643,8 +1588,28 @@ public class MainActivity extends Activity {
 
     int pageNumberOf(int juz, int pageIdx) { return (juz - 1) * PAGES_PER_JUZ + pageIdx + 1; }
 
+    /** Opens the reader at the page that holds a given verse. */
+    View readerAt(int surah, int ayah) {
+        int jz = juzOf(surah, ayah);
+        JuzData d = juzData(jz);
+        int idx = -1;
+        for (int k = 0; k < d.verses.size(); k++) {
+            int[] v = d.verses.get(k);
+            if (v[0] == surah && v[1] == ayah) { idx = k; break; }
+        }
+        int page = 0;
+        if (idx >= 0) {
+            for (int p = 0; p < d.pages.size(); p++) {
+                if (idx >= d.pages.get(p)[0] && idx < d.pages.get(p)[1]) { page = p; break; }
+            }
+        }
+        return juzView(jz, page);
+    }
+
     /** Mushaf reading of one juz: real pages, swipe or tap the bar to turn. */
-    View juzView(int juz) {
+    View juzView(int juz) { return juzView(juz, -1); }
+
+    View juzView(int juz, int startPage) {
         loadQuran();
         final int jn = Math.max(1, Math.min(30, juz));
         final JuzData d = juzData(jn);
@@ -1675,7 +1640,8 @@ public class MainActivity extends Activity {
         pageLbl.setPadding(dp(10), 0, dp(6), 0);
         barCard.addView(pageLbl);
 
-        final int savedPage = (prefs.getInt("last_juz", 0) == jn) ? prefs.getInt("last_juz_page", 0) : 0;
+        final int savedPage = startPage >= 0 ? startPage
+                : ((prefs.getInt("last_juz", 0) == jn) ? prefs.getInt("last_juz_page", 0) : 0);
         final int[] cur = new int[]{Math.max(0, Math.min(pageCount - 1, savedPage))};
         final int[] dir = new int[]{0};
 
@@ -1919,10 +1885,11 @@ public class MainActivity extends Activity {
                     if (normalizeArabic(ayahs.get(a)).contains(q)) {
                         found++;
                         final int surah = s + 1;
+                        final int ayahNo = a + 1;
                         LinearLayout c = card();
                         c.addView(tv("سورة " + Content.SURAHS[s] + " — آية " + (a + 1), 13, GREEN2, true));
                         c.addView(tv(ayahs.get(a), 17, INK, false));
-                        c.setOnClickListener(view -> open(() -> surahView(surah)));
+                        c.setOnClickListener(view -> open(() -> readerAt(surah, ayahNo)));
                         results.addView(c);
                     }
                 }
@@ -1951,7 +1918,7 @@ public class MainActivity extends Activity {
             c.addView(tv("🔖 سورة " + Content.SURAHS[m[0] - 1] + " — آية " + m[1], 15, GREEN2, true));
             List<String> ayahs = quran.get(m[0] - 1);
             if (m[1] >= 1 && m[1] <= ayahs.size()) c.addView(tv(ayahs.get(m[1] - 1), 17, INK, false));
-            c.setOnClickListener(v -> open(() -> surahView(m[0])));
+            c.setOnClickListener(v -> open(() -> readerAt(m[0], m[1])));
             body.addView(c);
         }
         return scroll(page);
@@ -1982,7 +1949,7 @@ public class MainActivity extends Activity {
             LinearLayout c = card();
             c.addView(tv("الحزب " + (h + 1), 16, INK, true));
             c.addView(tv("يبدأ من سورة " + Content.SURAHS[surah - 1] + " — آية " + ayah, 12, MUTED, false));
-            c.setOnClickListener(v -> open(() -> surahView(surah)));
+            c.setOnClickListener(v -> open(() -> readerAt(surah, ayah)));
             body.addView(c);
         }
         return scroll(page);
@@ -2007,7 +1974,7 @@ public class MainActivity extends Activity {
             c.addView(tv("⭐ سورة " + Content.SURAHS[surah - 1] + " — آية " + ayah, 15, GREEN2, true));
             List<String> ayahs = quran.get(surah - 1);
             if (ayah >= 1 && ayah <= ayahs.size()) c.addView(tv(ayahs.get(ayah - 1), 18, INK, false));
-            c.setOnClickListener(v -> open(() -> surahView(surah)));
+            c.setOnClickListener(v -> open(() -> readerAt(surah, ayah)));
             body.addView(c);
         }
         return scroll(page);
