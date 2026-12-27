@@ -38,6 +38,8 @@ import android.text.style.StyleSpan;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import android.view.animation.DecelerateInterpolator;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -1637,7 +1639,7 @@ public class MainActivity extends Activity {
         hdr.addView(indexChip, ilp);
         root.addView(hdr);
 
-        final FrameLayout area = new FrameLayout(this);
+        final SwipeArea area = new SwipeArea(this);
 
         LinearLayout barCard = new LinearLayout(this);
         barCard.setOrientation(LinearLayout.HORIZONTAL);
@@ -1683,6 +1685,10 @@ public class MainActivity extends Activity {
             }
         };
 
+        area.pageCount = pageCount;
+        area.builder = idx -> pageView(d, jn, idx, pager);
+        area.turner = pager;
+
         int[] firstVerse = d.verses.get(d.pages.get(cur[0])[0]);
         lastJuzShown = juzOf(firstVerse[0], firstVerse[1]);
         lastHizbShown = hizbOf(firstVerse[0], firstVerse[1]);
@@ -1704,13 +1710,13 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    void refreshPage(FrameLayout area, JuzData d, int jn, int pageIdx, int[] dir,
+    void refreshPage(SwipeArea area, JuzData d, int jn, int pageIdx, int[] dir,
                      TextView pageLbl, MushafBar bar, int pageCount, Pager pager) {
         int slide = dir[0];
         dir[0] = 0;
         final PageViews page = pageView(d, jn, pageIdx, pager);
-        area.removeAllViews();
-        area.addView(page.scroll, new FrameLayout.LayoutParams(-1, -1));
+        area.showPage(page, pageIdx, area.fromDrag ? 0 : slide);
+        area.fromDrag = false;
         bar.setFraction(pageCount <= 1 ? 0f : pageIdx / (float) (pageCount - 1));
         pageLbl.setText("صفحة " + ar(pageNumberOf(jn, pageIdx)) + " من " + ar(30 * PAGES_PER_JUZ));
         prefs.edit().putInt("last_juz", jn).putInt("last_juz_page", pageIdx).apply();
@@ -1721,11 +1727,6 @@ public class MainActivity extends Activity {
         }
         lastHizbShown = hz;
         lastJuzShown = juzOf(fv[0], fv[1]);
-        if (slide != 0) {
-            page.scroll.setTranslationX(slide > 0 ? dp(46) : -dp(46));
-            page.scroll.setAlpha(0.45f);
-            page.scroll.animate().translationX(0f).alpha(1f).setDuration(170).start();
-        }
         fitPageToScreen(area, page);
     }
 
@@ -1747,7 +1748,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** One page: verses of this page running together, surah banners, verse menu, page-turn buttons. */
+    /** One page: verses of this page running together, surah banners and the verse menu. */
     PageViews pageView(final JuzData d, final int jn, final int pageIdx, final Pager pager) {
         final PageViews out = new PageViews();
         final ScrollView sv = new ScrollView(this);
@@ -1830,21 +1831,188 @@ public class MainActivity extends Activity {
 
         sv.addView(card);
 
-        final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) { return false; }
-            @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
-                if (e1 == null || e2 == null) return false;
-                float dx = e2.getX() - e1.getX();
-                float dy = e2.getY() - e1.getY();
-                if (Math.abs(dx) < dp(55) || Math.abs(dx) < Math.abs(dy)) return false;
-                pager.turn(dx < 0 ? 1 : -1);
-                return true;
-            }
-        });
-        sv.setOnTouchListener((v, e) -> { gd.onTouchEvent(e); return false; });
         out.scroll = sv;
         out.card = card;
         return out;
+    }
+
+    /** One juz's pages, turned by dragging sideways. The page follows the finger; a release past
+     *  the threshold finishes the turn, otherwise the page settles back. Reading is RTL, so a
+     *  rightward drag goes forward and the next page slides in from the left, the way an Arabic
+     *  book turns. Vertical drags are left to the page's own scroll view, and a finger that stays
+     *  put still opens the verse menu. */
+    class SwipeArea extends FrameLayout {
+        interface PageBuilder { PageViews build(int pageIdx); }
+
+        PageBuilder builder;
+        Pager turner;
+        int pageCount;
+        int index;
+        View current;
+        View incoming;
+        int pendingDir;
+        boolean fromDrag;
+        final int slop;
+        float downX, downY, lastX, velocity;
+        long lastT;
+        boolean locked;
+
+        SwipeArea(Context c) {
+            super(c);
+            slop = ViewConfiguration.get(c).getScaledTouchSlop();
+        }
+
+        void showPage(PageViews page, int pageIdx, int slide) {
+            removeAllViews();
+            current = page.scroll;
+            incoming = null;
+            pendingDir = 0;
+            locked = false;
+            index = pageIdx;
+            addView(current, new FrameLayout.LayoutParams(-1, -1));
+            if (slide != 0) {
+                current.setTranslationX(slide > 0 ? -dp(46) : dp(46));
+                current.setAlpha(0.5f);
+                current.animate().translationX(0f).alpha(1f).setDuration(180).start();
+            }
+        }
+
+        /** Builds the page the finger is pulling in, parked just off the side it comes from. */
+        void beginDrag(float dx) {
+            for (int i = getChildCount() - 1; i >= 0; i--) {
+                View c = getChildAt(i);
+                if (c != current) removeView(c);
+            }
+            incoming = null;
+            pendingDir = dx > 0 ? 1 : -1;
+            int ni = index + pendingDir;
+            if (builder != null && ni >= 0 && ni < pageCount) {
+                PageViews pv = builder.build(ni);
+                incoming = pv.scroll;
+                addView(incoming, new FrameLayout.LayoutParams(-1, -1));
+                incoming.setTranslationX(pendingDir > 0 ? -getWidth() : getWidth());
+                fitPageToScreen(this, pv);
+            } else {
+                incoming = null;
+            }
+        }
+
+        void dragTo(float dx) {
+            if (current == null) return;
+            float w = Math.max(1, getWidth());
+            float shift = incoming == null ? dx * 0.35f : dx;
+            shift = Math.max(-w, Math.min(w, shift));
+            current.setTranslationX(shift);
+            if (incoming != null) incoming.setTranslationX((pendingDir > 0 ? -w : w) + shift);
+        }
+
+        void finishTurn() {
+            final int dir = pendingDir;
+            fromDrag = true;
+            float w = Math.max(1, getWidth());
+            if (current == null) {
+                if (turner != null) turner.turn(dir);
+                return;
+            }
+            current.animate().translationX(dir > 0 ? w : -w).setDuration(150)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .withEndAction(() -> {
+                        int before = index;
+                        if (turner != null) turner.turn(dir);
+                        // Edge of the musaf: no page behind this one, so the page comes back.
+                        if (index == before && current != null) {
+                            current.animate().translationX(0f).setDuration(160)
+                                    .setInterpolator(new DecelerateInterpolator()).start();
+                        }
+                    }).start();
+            if (incoming != null) {
+                incoming.animate().translationX(0f).setDuration(150)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            }
+        }
+
+        void settleBack() {
+            float w = Math.max(1, getWidth());
+            if (current != null) {
+                current.animate().translationX(0f).setDuration(160)
+                        .setInterpolator(new DecelerateInterpolator()).start();
+            }
+            final View inc = incoming;
+            incoming = null;
+            if (inc != null) {
+                inc.animate().translationX(pendingDir > 0 ? -w : w).setDuration(160)
+                        .setInterpolator(new DecelerateInterpolator())
+                        .withEndAction(() -> removeView(inc)).start();
+            }
+        }
+
+        boolean claim(MotionEvent e) {
+            float dx = e.getX() - downX, dy = e.getY() - downY;
+            if (Math.abs(dx) > slop * 1.2f && Math.abs(dx) > Math.abs(dy) * 1.25f) {
+                locked = true;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                beginDrag(dx);
+                return true;
+            }
+            return false;
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getX();
+                    downY = e.getY();
+                    lastX = downX;
+                    lastT = e.getEventTime();
+                    velocity = 0f;
+                    locked = false;
+                    pendingDir = 0;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    return locked || claim(e);
+            }
+            return false;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getX();
+                    downY = e.getY();
+                    lastX = downX;
+                    lastT = e.getEventTime();
+                    velocity = 0f;
+                    locked = false;
+                    pendingDir = 0;
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    if (!locked) claim(e);
+                    if (!locked) return true;
+                    float x = e.getX();
+                    long t = e.getEventTime();
+                    if (t > lastT) velocity = (x - lastX) / (float) (t - lastT) * 1000f;
+                    lastX = x;
+                    lastT = t;
+                    dragTo(x - downX);
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    if (!locked) return true;
+                    float dx = e.getX() - downX;
+                    long t = e.getEventTime();
+                    if (t > lastT) velocity = (e.getX() - lastX) / (float) (t - lastT) * 1000f;
+                    boolean far = Math.abs(dx) > getWidth() * 0.26f;
+                    boolean fast = Math.abs(velocity) > 620f && Math.abs(dx) > dp(18);
+                    boolean dirOk = (dx > 0 ? 1 : -1) == pendingDir;
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP && dirOk && (far || fast)) finishTurn();
+                    else settleBack();
+                    locked = false;
+                    return true;
+                }
+            }
+            return locked;
+        }
     }
 
     /** Long-press menu for one verse: bookmark, copy, share. */
