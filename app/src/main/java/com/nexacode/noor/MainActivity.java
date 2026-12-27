@@ -35,7 +35,9 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -1439,7 +1441,7 @@ public class MainActivity extends Activity {
             cc.setPadding(dp(12), 0, dp(12), 0);
             cc.addView(tv("متابعة القراءة", 11, MUTED, false));
             if (lastJuz > 0) {
-                cc.addView(tv("الجزء " + ar(lastJuz) + " · صفحة " + ar(pageInJuz(lastJuz, prefs.getInt("last_juz_pct", 0) / 100f)), 15, INK, true));
+                cc.addView(tv("الجزء " + ar(lastJuz) + " · صفحة " + ar(pageNumberOf(lastJuz, Math.max(0, Math.min(PAGES_PER_JUZ - 1, prefs.getInt("last_juz_page", 0))))), 15, INK, true));
             } else {
                 cc.addView(tv("سورة " + Content.SURAHS[lastSurah - 1] + " · الآية " + ar(prefs.getInt("last_ayah", 1)), 15, INK, true));
             }
@@ -1546,7 +1548,9 @@ public class MainActivity extends Activity {
         return scroll(page);
     }
 
-    // ---------- mushaf: continuous reading per juz ----------
+    // ---------- mushaf: paged reading per juz ----------
+    static final int PAGES_PER_JUZ = 20;
+
     /** 345 -> "٣٤٥" (Arabic-Indic digits, so numbers read like the mushaf). */
     String ar(int n) {
         StringBuilder b = new StringBuilder();
@@ -1555,71 +1559,184 @@ public class MainActivity extends Activity {
         return b.toString();
     }
 
-    /** Updates the page label only when the number actually changes (keeps scrolling cheap). */
-    void updatePageLabel(TextView lbl, int[] shown, int jn, float f) {
-        int p = pageInJuz(jn, f);
-        if (p == shown[0]) return;
-        shown[0] = p;
-        lbl.setText("صفحة " + ar(p) + " من " + ar(604));
+    /** One juz: its verses in order, plus the page split (boundaries always fall between verses). */
+    static class JuzData {
+        ArrayList<int[]> verses = new ArrayList<>(); // {surah, ayah, chars}
+        ArrayList<int[]> pages = new ArrayList<>();  // {firstVerse, endExclusive}
     }
 
-    /** Page number inside the 604-page mushaf, from the position inside the juz (20 pages each). */
-    int pageInJuz(int juz, float f) {
-        int base = (juz - 1) * 20;
-        int p = base + 1 + Math.round(Math.max(0f, Math.min(1f, f)) * 19f);
-        return Math.max(base + 1, Math.min(juz * 20, p));
+    interface Pager { void turn(int delta); }
+
+    final java.util.HashMap<Integer, JuzData> juzCache = new java.util.HashMap<>();
+
+    JuzData juzData(int juz) {
+        JuzData cached = juzCache.get(juz);
+        if (cached != null) return cached;
+        JuzData d = new JuzData();
+        int idx = juz - 1;
+        int sFirst = Content.JUZ_STARTS[idx][0], aFirst = Content.JUZ_STARTS[idx][1];
+        int sLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][0] : 114;
+        int aLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][1] : quran.get(113).size() + 1;
+        int total = 0;
+        for (int s = sFirst; s <= sLast; s++) {
+            int from = (s == sFirst) ? aFirst : 1;
+            int to = (s == sLast) ? aLast - 1 : quran.get(s - 1).size();
+            for (int a = from; a <= to; a++) {
+                int len = quran.get(s - 1).get(a - 1).length() + 5;
+                d.verses.add(new int[]{s, a, len});
+                total += len;
+            }
+        }
+        int target = Math.max(1, total / PAGES_PER_JUZ);
+        int i = 0;
+        for (int p = 0; p < PAGES_PER_JUZ && i < d.verses.size(); p++) {
+            int start = i, acc = 0;
+            int pagesLeft = PAGES_PER_JUZ - p;
+            while (i < d.verses.size()) {
+                int len = d.verses.get(i)[2];
+                int versesLeft = d.verses.size() - i;
+                if (acc > 0 && acc + len > target && versesLeft > pagesLeft) break;
+                acc += len;
+                i++;
+            }
+            d.pages.add(new int[]{start, i});
+        }
+        juzCache.put(juz, d);
+        return d;
     }
 
-    /** Continuous mushaf reading of one juz: one page of flowing text, verse markers, seek bar. */
+    int pageNumberOf(int juz, int pageIdx) { return (juz - 1) * PAGES_PER_JUZ + pageIdx + 1; }
+
+    /** Mushaf reading of one juz: real pages, swipe or tap the bar to turn. */
     View juzView(int juz) {
         loadQuran();
         final int jn = Math.max(1, Math.min(30, juz));
-        final int idx = jn - 1;
-        final int sFirst = Content.JUZ_STARTS[idx][0];
-        final int aFirst = Content.JUZ_STARTS[idx][1];
-        final int sLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][0] : 114;
-        final int aLast = idx < 29 ? Content.JUZ_STARTS[idx + 1][1] : quran.get(113).size() + 1;
+        final JuzData d = juzData(jn);
+        final int pageCount = d.pages.size();
+        final int sFirst = Content.JUZ_STARTS[jn - 1][0];
+        final int aFirst = Content.JUZ_STARTS[jn - 1][1];
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.addView(header("الجزء " + ar(jn),
                 "يبدأ من سورة " + Content.SURAHS[sFirst - 1] + " — الآية " + ar(aFirst)));
 
-        final LinearLayout pageCol = new LinearLayout(this);
-        pageCol.setOrientation(LinearLayout.VERTICAL);
-        pageCol.setBackground(rounded(CARD, 18));
-        pageCol.setPadding(dp(18), dp(8), dp(18), dp(16));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-        plp.setMargins(dp(12), dp(2), dp(12), dp(12));
-        pageCol.setLayoutParams(plp);
+        final FrameLayout area = new FrameLayout(this);
 
-        for (int s = sFirst; s <= sLast; s++) {
-            int from = (s == sFirst) ? aFirst : 1;
-            int to = (s == sLast) ? aLast - 1 : quran.get(s - 1).size();
-            if (from > to) continue;
+        LinearLayout barCard = new LinearLayout(this);
+        barCard.setOrientation(LinearLayout.HORIZONTAL);
+        barCard.setGravity(Gravity.CENTER_VERTICAL);
+        barCard.setBackground(rounded(CARD, 14));
+        barCard.setElevation(dp(2));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(50));
+        blp.setMargins(dp(16), dp(2), dp(16), dp(6));
+        barCard.setLayoutParams(blp);
+        final MushafBar bar = new MushafBar(this);
+        bar.setColors(TRACK, GREEN);
+        barCard.addView(bar, new LinearLayout.LayoutParams(0, dp(46), 1));
+        final TextView pageLbl = tv("", 11, MUTED, false);
+        pageLbl.setGravity(Gravity.CENTER);
+        pageLbl.setPadding(dp(10), 0, dp(6), 0);
+        barCard.addView(pageLbl);
+
+        final int savedPage = (prefs.getInt("last_juz", 0) == jn) ? prefs.getInt("last_juz_page", 0) : 0;
+        final int[] cur = new int[]{Math.max(0, Math.min(pageCount - 1, savedPage))};
+        final int[] dir = new int[]{0};
+
+        final Pager pager = new Pager() {
+            @Override public void turn(int delta) {
+                int p = cur[0] + delta;
+                if (p < 0) {
+                    if (jn > 1) open(() -> juzView(jn - 1));
+                    return;
+                }
+                if (p >= pageCount) {
+                    if (jn < 30) open(() -> juzView(jn + 1));
+                    return;
+                }
+                dir[0] = delta;
+                cur[0] = p;
+                refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, this);
+            }
+        };
+
+        refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, pager);
+
+        bar.setListener((f, settled) -> {
+            int p = Math.max(0, Math.min(pageCount - 1, Math.round(f * (pageCount - 1))));
+            pageLbl.setText("صفحة " + ar(pageNumberOf(jn, p)) + " من " + ar(30 * PAGES_PER_JUZ));
+            if (settled && p != cur[0]) {
+                dir[0] = p > cur[0] ? 1 : -1;
+                cur[0] = p;
+                refreshPage(area, d, jn, cur[0], dir, pageLbl, bar, pageCount, pager);
+            }
+        });
+
+        root.addView(barCard);
+        root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
+        return root;
+    }
+
+    void refreshPage(FrameLayout area, JuzData d, int jn, int pageIdx, int[] dir,
+                     TextView pageLbl, MushafBar bar, int pageCount, Pager pager) {
+        int slide = dir[0];
+        dir[0] = 0;
+        View page = pageView(d, jn, pageIdx, pager);
+        area.removeAllViews();
+        area.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        bar.setFraction(pageCount <= 1 ? 0f : pageIdx / (float) (pageCount - 1));
+        pageLbl.setText("صفحة " + ar(pageNumberOf(jn, pageIdx)) + " من " + ar(30 * PAGES_PER_JUZ));
+        prefs.edit().putInt("last_juz", jn).putInt("last_juz_page", pageIdx).apply();
+        if (slide != 0) {
+            page.setTranslationX(slide > 0 ? dp(46) : -dp(46));
+            page.setAlpha(0.45f);
+            page.animate().translationX(0f).alpha(1f).setDuration(170).start();
+        }
+    }
+
+    /** One page: verses of this page running together, surah banners, verse menu, page-turn buttons. */
+    View pageView(final JuzData d, final int jn, final int pageIdx, final Pager pager) {
+        final ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(CARD, 18));
+        card.setPadding(dp(18), dp(4), dp(18), dp(12));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
+        plp.setMargins(dp(12), dp(2), dp(12), dp(8));
+        card.setLayoutParams(plp);
+
+        int from = d.pages.get(pageIdx)[0], to = d.pages.get(pageIdx)[1];
+        int i = from;
+        while (i < to) {
+            final int surah = d.verses.get(i)[0];
+            int j = i;
+            while (j < to && d.verses.get(j)[0] == surah) j++;
 
             LinearLayout banner = new LinearLayout(this);
             banner.setOrientation(LinearLayout.HORIZONTAL);
             banner.setGravity(Gravity.CENTER);
-            banner.setPadding(0, dp(14), 0, dp(6));
-            TextView bt = tv("سورة " + Content.SURAHS[s - 1], 14, GREEN2, true);
+            banner.setPadding(0, dp(12), 0, dp(4));
+            TextView bt = tv("سورة " + Content.SURAHS[surah - 1], 14, GREEN2, true);
             bt.setGravity(Gravity.CENTER);
             bt.setBackground(rounded(SOFT, 11));
             bt.setPadding(dp(16), dp(6), dp(16), dp(6));
             banner.addView(bt);
-            pageCol.addView(banner);
+            card.addView(banner);
 
             SpannableStringBuilder sb = new SpannableStringBuilder();
             final ArrayList<int[]> verses = new ArrayList<>();
-            for (int a = from; a <= to; a++) {
-                String text = quran.get(s - 1).get(a - 1);
+            for (int k = i; k < j; k++) {
+                int a = d.verses.get(k)[1];
+                String text = quran.get(surah - 1).get(a - 1);
                 int st = sb.length();
                 sb.append(text);
                 int sepStart = sb.length();
                 sb.append(" ﴿").append(ar(a)).append("﴾ ");
                 sb.setSpan(new ForegroundColorSpan(GREEN2), sepStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 sb.setSpan(new RelativeSizeSpan(0.72f), sepStart, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                verses.add(new int[]{s, a, st, sb.length()});
+                verses.add(new int[]{surah, a, st, sb.length()});
             }
 
             final TextView body = new TextView(this);
@@ -1631,13 +1748,14 @@ public class MainActivity extends Activity {
             body.setLineSpacing(dp(10), 1.22f);
             body.setGravity(Gravity.RIGHT);
             body.setTextDirection(View.TEXT_DIRECTION_RTL);
-            body.setPadding(0, dp(4), 0, dp(12));
+            body.setPadding(0, dp(4), 0, dp(10));
             if (Build.VERSION.SDK_INT >= 26) body.setJustificationMode(1);
 
             final float[] touch = new float[]{-1f, -1f};
             body.setOnTouchListener((v, e) -> {
-                if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
-                    touch[0] = e.getX(); touch[1] = e.getY();
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    touch[0] = e.getX();
+                    touch[1] = e.getY();
                 }
                 return false;
             });
@@ -1651,82 +1769,36 @@ public class MainActivity extends Activity {
                 verseMenu(hit[0], hit[1]);
                 return true;
             });
-            pageCol.addView(body);
+            card.addView(body);
+            i = j;
         }
 
         LinearLayout navRow = new LinearLayout(this);
         navRow.setOrientation(LinearLayout.HORIZONTAL);
-        navRow.setPadding(0, dp(10), 0, dp(4));
-        if (jn > 1) {
-            Button prev = ghostBtn("الجزء السابق");
-            prev.setOnClickListener(v -> open(() -> juzView(jn - 1)));
-            navRow.addView(prev, new LinearLayout.LayoutParams(0, -2, 1));
-        }
-        if (jn < 30) {
-            Button next = primaryBtn("الجزء التالي");
-            next.setOnClickListener(v -> open(() -> juzView(jn + 1)));
-            navRow.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
-        }
-        pageCol.addView(navRow);
+        navRow.setPadding(0, dp(10), 0, dp(2));
+        Button prev = ghostBtn("السابق");
+        prev.setOnClickListener(v -> pager.turn(-1));
+        navRow.addView(prev, new LinearLayout.LayoutParams(0, -2, 1));
+        Button next = primaryBtn("التالي");
+        next.setOnClickListener(v -> pager.turn(1));
+        navRow.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(navRow);
 
-        final ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        sv.addView(pageCol);
+        sv.addView(card);
 
-        LinearLayout barCard = new LinearLayout(this);
-        barCard.setOrientation(LinearLayout.HORIZONTAL);
-        barCard.setGravity(Gravity.CENTER_VERTICAL);
-        barCard.setBackground(rounded(CARD, 14));
-        barCard.setElevation(dp(2));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(50));
-        blp.setMargins(dp(16), dp(2), dp(16), dp(4));
-        barCard.setLayoutParams(blp);
-        final MushafBar bar = new MushafBar(this);
-        bar.setColors(TRACK, GREEN);
-        barCard.addView(bar, new LinearLayout.LayoutParams(0, dp(46), 1));
-        final TextView pageLbl = tv("", 11, MUTED, false);
-        pageLbl.setGravity(Gravity.CENTER);
-        pageLbl.setPadding(dp(10), 0, dp(6), 0);
-        barCard.addView(pageLbl);
-
-        final int[] shownPage = new int[]{-1};
-        final Runnable sync = () -> {
-            int max = pageCol.getHeight() - sv.getHeight();
-            float f = max > 0 ? Math.max(0f, Math.min(1f, sv.getScrollY() / (float) max)) : 0f;
-            bar.setFraction(f);
-            updatePageLabel(pageLbl, shownPage, jn, f);
-        };
-
-        final long[] lastSave = new long[]{0};
-        sv.setOnScrollChangeListener((v, sx, sy, ox, oy) -> {
-            sync.run();
-            long now = System.currentTimeMillis();
-            if (now - lastSave[0] > 1500) {
-                lastSave[0] = now;
-                int max = pageCol.getHeight() - sv.getHeight();
-                int pct = max > 0 ? Math.round(100f * sy / max) : 0;
-                prefs.edit().putInt("last_juz", jn)
-                        .putInt("last_juz_pct", Math.max(0, Math.min(100, pct))).apply();
+        final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent e) { return false; }
+            @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX();
+                float dy = e2.getY() - e1.getY();
+                if (Math.abs(dx) < dp(55) || Math.abs(dx) < Math.abs(dy)) return false;
+                pager.turn(dx < 0 ? 1 : -1);
+                return true;
             }
         });
-        bar.setListener(f -> {
-            int max = pageCol.getHeight() - sv.getHeight();
-            if (max > 0) sv.scrollTo(0, Math.round(f * max));
-            updatePageLabel(pageLbl, shownPage, jn, f);
-        });
-
-        root.addView(barCard);
-        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        final int savedPct = (prefs.getInt("last_juz", 0) == jn) ? prefs.getInt("last_juz_pct", 0) : 0;
-        sv.post(() -> {
-            if (savedPct > 0) {
-                int max = pageCol.getHeight() - sv.getHeight();
-                if (max > 0) sv.scrollTo(0, Math.round(max * savedPct / 100f));
-            }
-            sync.run();
-        });
-        return root;
+        sv.setOnTouchListener((v, e) -> { gd.onTouchEvent(e); return false; });
+        return sv;
     }
 
     /** Long-press menu for one verse: bookmark, copy, share. */

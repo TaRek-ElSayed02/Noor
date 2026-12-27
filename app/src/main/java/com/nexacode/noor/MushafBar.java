@@ -14,7 +14,8 @@ import android.view.View;
  */
 public class MushafBar extends View {
 
-    public interface Listener { void onSeek(float fraction); }
+    /** settled = the finger has lifted, so the reader can jump to that page. */
+    public interface Listener { void onSeek(float fraction, boolean settled); }
 
     private final Paint pTrack = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -90,7 +91,7 @@ public class MushafBar extends View {
         if (right <= left) return;
         fraction = Math.max(0f, Math.min(1f, (right - x) / (right - left)));
         invalidate();
-        if (listener != null) listener.onSeek(fraction);
+        if (listener != null) listener.onSeek(fraction, false);
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {
@@ -103,9 +104,10 @@ public class MushafBar extends View {
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                seekTo(e.getX());
                 dragging = false;
+                seekTo(e.getX());
                 invalidate();
+                if (listener != null) listener.onSeek(fraction, true);
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                 return true;
         }
