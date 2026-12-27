@@ -1586,23 +1586,97 @@ public class MainActivity extends Activity {
 
     /** Which of the 604 Madani pages holds a verse. */
     int pageOfVerse(int surah, int ayah) {
+        buildDerivedPages();
         int idx = verseIndex(surah, ayah);
         int lo = 0, hi = MUSHAF_PAGES - 1, ans = 0;
         while (lo <= hi) {
             int mid = (lo + hi) / 2;
-            if (Content.PAGE_STARTS[mid] <= idx) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+            if (dynStarts[mid] <= idx) { ans = mid; lo = mid + 1; } else hi = mid - 1;
         }
         return ans + 1;
     }
 
+    /** Page boundaries actually shown, so every page is full; null until first needed. */
+    int[] dynStarts;
+
+    /** Letters in a verse, ignoring spaces and the harakat that take no width. */
+    int verseLetters(int k) {
+        int[] v = verseAt(k);
+        String t = quran.get(v[0] - 1).get(v[1] - 1);
+        int n = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char ch = t.charAt(i);
+            if (ch == ' ') continue;
+            if (ch >= 0x064B && ch <= 0x0652) continue;
+            if (ch == 0x0670 || ch == 0x0640) continue;
+            if (ch >= 0x06D6 && ch <= 0x06ED) continue;
+            n++;
+        }
+        return n;
+    }
+
+    /**
+     * Splits the whole mushaf into 604 pages balanced by how much text they carry, so every page
+     * is full at about the same type size. Page N starts where page N-1 ended, so the index,
+     * bookmarks and search all land on the page that really holds the verse. Where a surah begins
+     * close to a boundary and both sides stay balanced, the boundary moves to it so the surah
+     * opens a page with its band.
+     */
+    void buildDerivedPages() {
+        if (dynStarts != null) return;
+        loadQuran();
+        buildVerseIndex();
+        int total = totalVerses();
+        int[] letters = new int[total];
+        for (int k = 0; k < total; k++) letters[k] = verseLetters(k);
+        long[] cum = new long[total + 1];
+        for (int k = 0; k < total; k++) cum[k + 1] = cum[k] + letters[k];
+        long sum = cum[total];
+        double target = sum / (double) MUSHAF_PAGES;
+        int[] starts = new int[MUSHAF_PAGES + 1];
+        starts[0] = 0;
+        starts[MUSHAF_PAGES] = total;
+        for (int p = 1; p < MUSHAF_PAGES; p++) {
+            long want = Math.round(sum * (double) p / MUSHAF_PAGES);
+            int k = 0, lo = 0, hi = total;
+            while (lo <= hi) {
+                int mid = (lo + hi) / 2;
+                if (cum[mid] >= want) { k = mid; hi = mid - 1; } else lo = mid + 1;
+            }
+            starts[p] = Math.max(starts[p - 1] + 1, Math.min(total - 1, k));
+        }
+        for (int p = 1; p < MUSHAF_PAGES; p++) {
+            int best = -1;
+            int idx = 0, lo = 0, hi = 113;
+            while (lo <= hi) {
+                int mid = (lo + hi) / 2;
+                if (surahStart[mid] <= starts[p]) { idx = mid; lo = mid + 1; } else hi = mid - 1;
+            }
+            int c1 = surahStart[idx];
+            int c2 = idx + 1 < 114 ? surahStart[idx + 1] : -1;
+            best = c1;
+            if (c2 > 0 && Math.abs(cum[c2] - cum[starts[p]]) < Math.abs(cum[c1] - cum[starts[p]])) best = c2;
+            if (best <= starts[p - 1] || best >= starts[p + 1]) continue;
+            long left = cum[best] - cum[starts[p - 1]];
+            long right = cum[starts[p + 1]] - cum[best];
+            if (left >= 0.78 * target && left <= 1.22 * target
+                    && right >= 0.78 * target && right <= 1.22 * target) {
+                starts[p] = best;
+            }
+        }
+        dynStarts = starts;
+    }
+
     int pageFirstVerse(int page) {
+        buildDerivedPages();
         int p = Math.max(1, Math.min(MUSHAF_PAGES, page));
-        return Content.PAGE_STARTS[p - 1];
+        return dynStarts[p - 1];
     }
 
     int pageEndVerse(int page) {
+        buildDerivedPages();
         int p = Math.max(1, Math.min(MUSHAF_PAGES, page));
-        return p < MUSHAF_PAGES ? Content.PAGE_STARTS[p] : totalVerses();
+        return dynStarts[p];
     }
 
     /** The reader, opened at the page that holds a given verse. */
@@ -1832,7 +1906,6 @@ public class MainActivity extends Activity {
                 .setIncludePad(false)
                 .setLineSpacing(extra, 1.0f)
                 .setTextDirection(TextDirectionHeuristics.RTL);
-        if (Build.VERSION.SDK_INT >= 26) b.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD);
         return b.build();
     }
 
@@ -1897,10 +1970,10 @@ public class MainActivity extends Activity {
             if (!(sp > 0f) || Float.isNaN(sp) || Float.isInfinite(sp)) return base;
             sp = Math.max(base * 0.72f, Math.min(base * 1.60f, sp));
             sp = safeSp(sp);
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < 14; i++) {
                 StaticLayout l = makeLayout(text, sp, textW, lineH);
                 if (l.getLineCount() <= GRID_LINES && layoutLineHeight(l, sp) <= lineH + 0.5f) break;
-                sp = safeSp(sp * 0.96f);
+                sp = Math.max(6f, sp * 0.93f);
             }
             return safeSp(sp);
         } catch (Throwable t) {
@@ -1960,6 +2033,49 @@ public class MainActivity extends Activity {
         }
 
         float usedSp = 15f;
+        static class LineBox { StaticLayout lay; int top; }
+        ArrayList<LineBox> lineBoxes = new ArrayList<>();
+
+        /**
+         * Every line is stretched to exactly the content width, so both edges are flush on every
+         * page: the line's own advance is measured and the line is drawn with that horizontal
+         * scale. Android will not justify Arabic by itself, which is why this is done here.
+         */
+        void buildLineBoxes(int textW) {
+            lineBoxes = new ArrayList<>();
+            try {
+                if (layout == null || text == null || textW <= 0) return;
+                TextPaint base = layout.getPaint();
+                int n = layout.getLineCount();
+                for (int i = 0; i < n; i++) {
+                    int st = layout.getLineStart(i), en = layout.getLineEnd(i);
+                    while (en > st && Character.isWhitespace(text.charAt(en - 1))) en--;
+                    if (en <= st) continue;
+                    CharSequence seg = text.subSequence(st, en);
+                    float wLine = layout.getLineWidth(i);
+                    TextPaint tp = new TextPaint(base);
+                    if (wLine > 0f && !Float.isNaN(wLine) && !Float.isInfinite(wLine)) {
+                        float f = textW / wLine;
+                        if (f > 1.002f && !Float.isNaN(f) && !Float.isInfinite(f)) {
+                            tp.setTextScaleX(Math.min(f, 1.8f));
+                        }
+                    }
+                    StaticLayout mini = StaticLayout.Builder
+                            .obtain(seg, 0, seg.length(), tp, Math.max(1, textW))
+                            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                            .setIncludePad(false)
+                            .setLineSpacing(0f, 1.0f)
+                            .setTextDirection(TextDirectionHeuristics.RTL)
+                            .build();
+                    LineBox lb = new LineBox();
+                    lb.lay = mini;
+                    lb.top = layout.getLineTop(i);
+                    lineBoxes.add(lb);
+                }
+            } catch (Throwable t) {
+                lineBoxes = new ArrayList<>();
+            }
+        }
 
         void build(int w, int h) {
             try {
@@ -1970,6 +2086,7 @@ public class MainActivity extends Activity {
                 float lineH = gridLineH(h, page);
                 usedSp = fitPageSp(text, textW, lineH);
                 layout = makeLayout(text, usedSp, textW, lineH);
+                buildLineBoxes(textW);
                 segStart = new int[spans.size()];
                 segSurah = new int[spans.size()];
                 segAyah = new int[spans.size()];
@@ -2051,16 +2168,18 @@ public class MainActivity extends Activity {
                 }
             }
 
-            if (layout != null) {
-                int lines = layout.getLineCount();
-                int last = lines - 1;
-                int lastTop = last >= 0 ? layout.getLineTop(last) : 0;
+            if (!lineBoxes.isEmpty()) {
+                for (LineBox lb : lineBoxes) {
+                    c.save();
+                    c.translate(dp(14), mushafBodyTop(page) + lb.top);
+                    lb.lay.draw(c);
+                    c.restore();
+                }
+            } else if (layout != null) {
                 c.save();
                 c.translate(dp(14), mushafBodyTop(page));
-                c.clipRect(0, 0, w, lastTop);
                 layout.draw(c);
                 c.restore();
-                drawLastLine(c, w, lastTop);
             }
 
             Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
