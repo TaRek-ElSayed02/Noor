@@ -1666,9 +1666,13 @@ public class MainActivity extends Activity {
         int[] fv = verseAt(pageFirstVerse(first));
         lastJuzShown = juzOf(fv[0], fv[1]);
         lastHizbShown = hizbOf(fv[0], fv[1]);
-        showPage(area, first, 0, juzLbl);
 
         root.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
+        // The grid depends on the width, so the first page is built once the area has been measured.
+        area.post(() -> {
+            ensureGrid(area.getWidth());
+            showPage(area, first, 0, juzLbl);
+        });
         return root;
     }
 
@@ -1688,38 +1692,80 @@ public class MainActivity extends Activity {
         if (juzLbl != null) juzLbl.setText("الجزء " + ar(jz));
     }
 
-    /** The reading size used on every page; a page only ever shrinks from it, never past it. */
-    static final float BODY_SP = 19f;
-    static final float MIN_SP = 13f;
+    /** One fixed grid for every page: the same font size and line height, fifteen lines a page. */
+    static final int GRID_LINES = 15;
+    static final float MAX_GRID_SP = 20f;
+    static final float MIN_GRID_SP = 11f;
+    /** The pages carrying the most text; they decide the one size every page uses. */
+    static final int[] DENSEST_PAGES = {552, 565, 576, 585, 579, 501, 550, 117};
+
+    float gridSp = 0f;
+    int gridLineH = 0;
+    int gridWidth = -1;
+
+    TextView gridProbe() {
+        TextView t = new TextView(this);
+        t.setTextDirection(View.TEXT_DIRECTION_RTL);
+        try { t.setTypeface(getResources().getFont(R.font.amiri)); }
+        catch (Exception ignored) { t.setTypeface(face(false)); }
+        t.setLineSpacing(dp(9), 1.0f);
+        if (Build.VERSION.SDK_INT >= 26) t.setJustificationMode(1);
+        return t;
+    }
+
+    /** The page's text alone, used to count how many lines it needs at a given size. */
+    String pagePlainText(int page) {
+        StringBuilder b = new StringBuilder();
+        int from = pageFirstVerse(page), to = pageEndVerse(page);
+        for (int k = from; k < to; k++) {
+            int[] v = verseAt(k);
+            b.append(quran.get(v[0] - 1).get(v[1] - 1)).append(" ﴿").append(ar(v[1])).append("﴾ ");
+        }
+        return b.toString();
+    }
+
+    int linesAt(TextView probe, String text, float sp, int width) {
+        probe.setTextSize(sp);
+        probe.setText(text);
+        probe.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, width), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        Layout l = probe.getLayout();
+        return l == null ? 0 : l.getLineCount();
+    }
 
     /**
-     * Measures a page off-screen and shrinks its text until the whole page fits the viewport, so
-     * the page never re-flows after it becomes visible. Called before the page is added.
+     * Picks the one font size every page uses: the largest size at which the densest pages still
+     * fit fifteen lines. Every page then shares that size and the same line height, so no page
+     * looks bigger or smaller than its neighbours, and no page re-flows while turning.
      */
-    void preparePage(PageViews pv, int viewportW, int viewportH) {
-        if (pv == null || pv.card == null) return;
-        int w = viewportW - dp(24);
-        int h = viewportH - dp(10);
-        if (w <= 0 || h <= 0) return;
-        float density = getResources().getDisplayMetrics().scaledDensity;
-        for (int pass = 0; pass < 4; pass++) {
-            pv.card.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            int content = pv.card.getMeasuredHeight();
-            if (content <= h) return;
-            float scale = (float) h / content * 0.99f;
-            boolean changed = false;
-            for (TextView t : pv.bodies) {
-                float sp = t.getTextSize() / density;
-                float ns = Math.max(MIN_SP, sp * scale);
-                if (ns < sp - 0.01f) {
-                    t.setTextSize(ns);
-                    changed = true;
-                }
+    void ensureGrid(int viewportW) {
+        int textW = viewportW - dp(60);
+        if (textW <= 0) return;
+        if (gridSp > 0f && textW == gridWidth) return;
+        gridWidth = textW;
+        TextView probe = gridProbe();
+        String[] texts = new String[DENSEST_PAGES.length];
+        for (int i = 0; i < DENSEST_PAGES.length; i++) texts[i] = pagePlainText(DENSEST_PAGES[i]);
+        float sp = MAX_GRID_SP;
+        while (sp > MIN_GRID_SP) {
+            boolean fits = true;
+            for (String t : texts) {
+                if (linesAt(probe, t, sp, textW) > GRID_LINES) { fits = false; break; }
             }
-            if (!changed) return;
+            if (fits) break;
+            sp -= 0.25f;
         }
+        gridSp = sp;
+        probe.setTextSize(sp);
+        probe.setText(texts[0]);
+        probe.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, textW), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        Layout l = probe.getLayout();
+        gridLineH = (l != null && l.getLineCount() > 0) ? (l.getLineBottom(0) - l.getLineTop(0)) : dp(24);
     }
+
+    /** Every page card is exactly this tall: padding, one surah banner slot, and fifteen lines. */
+    int gridCardHeight() { return dp(16) + dp(34) + GRID_LINES * gridLineH; }
 
     /** One page: verses of this page running together, surah banners and the verse menu. */
     PageViews pageView(final int page) {
@@ -1731,9 +1777,17 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(rounded(CARD, 18));
         card.setPadding(dp(18), dp(4), dp(18), dp(12));
+        card.setMinimumHeight(gridCardHeight());
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
         plp.setMargins(dp(12), dp(2), dp(12), dp(8));
         card.setLayoutParams(plp);
+
+        // One banner slot on every page, so the text starts at the same height everywhere.
+        LinearLayout slot = new LinearLayout(this);
+        slot.setOrientation(LinearLayout.HORIZONTAL);
+        slot.setGravity(Gravity.CENTER);
+        slot.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(34)));
+        card.addView(slot);
 
         int from = pageFirstVerse(page), to = pageEndVerse(page);
         int i = from;
@@ -1742,21 +1796,25 @@ public class MainActivity extends Activity {
             int j = i;
             while (j < to && verseAt(j)[0] == surah) j++;
 
-            // The banner marks where a surah really begins, not every page it runs onto.
-            if (verseAt(i)[1] == 1) {
-                LinearLayout banner = new LinearLayout(this);
-                banner.setOrientation(LinearLayout.HORIZONTAL);
-                banner.setGravity(Gravity.CENTER);
-                banner.setPadding(0, dp(12), 0, dp(4));
-                TextView bt = tv("سورة " + Content.SURAHS[surah - 1], 14, GREEN2, true);
-                bt.setGravity(Gravity.CENTER);
-                bt.setBackground(rounded(SOFT, 11));
-                bt.setPadding(dp(16), dp(6), dp(16), dp(6));
-                banner.addView(bt);
-                card.addView(banner);
-            }
-
             SpannableStringBuilder sb = new SpannableStringBuilder();
+            // The surah name appears only where a surah really begins, never on a page it merely
+            // runs onto. The page's first surah gets the pill in the fixed slot; any further surah
+            // starting on the same page gets an accent line inside the text, so every page keeps
+            // the same height.
+            if (verseAt(i)[1] == 1) {
+                if (i == from) {
+                    TextView bt = tv("سورة " + Content.SURAHS[surah - 1], 14, GREEN2, true);
+                    bt.setGravity(Gravity.CENTER);
+                    bt.setBackground(rounded(SOFT, 11));
+                    bt.setPadding(dp(16), dp(6), dp(16), dp(6));
+                    slot.addView(bt);
+                } else {
+                    int st0 = sb.length();
+                    sb.append("\nسورة ").append(Content.SURAHS[surah - 1]).append("\n");
+                    sb.setSpan(new StyleSpan(Typeface.BOLD), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(new ForegroundColorSpan(GREEN2), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+            }
             final ArrayList<int[]> verses = new ArrayList<>();
             for (int k = i; k < j; k++) {
                 int a = verseAt(k)[1];
@@ -1772,11 +1830,11 @@ public class MainActivity extends Activity {
 
             final TextView body = new TextView(this);
             body.setText(sb);
-            body.setTextSize(BODY_SP);
+            body.setTextSize(gridSp > 0f ? gridSp : 15f);
             body.setTextColor(INK);
             try { body.setTypeface(getResources().getFont(R.font.amiri)); }
             catch (Exception ignored) { body.setTypeface(face(false)); }
-            body.setLineSpacing(dp(10), 1.22f);
+            body.setLineSpacing(dp(9), 1.0f);
             body.setGravity(Gravity.RIGHT);
             body.setTextDirection(View.TEXT_DIRECTION_RTL);
             body.setPadding(0, dp(4), 0, dp(10));
@@ -1848,7 +1906,6 @@ public class MainActivity extends Activity {
             locked = false;
             page = pageNo;
             final Runnable add = () -> {
-                preparePage(pv, getWidth(), getHeight());
                 addView(current, new FrameLayout.LayoutParams(-1, -1));
                 if (slide != 0) {
                     current.setTranslationX(slide > 0 ? -dp(46) : dp(46));
@@ -1872,7 +1929,6 @@ public class MainActivity extends Activity {
             int ni = page + pendingDir;
             if (builder != null && ni >= 1 && ni <= MUSHAF_PAGES) {
                 PageViews pv = builder.build(ni);
-                preparePage(pv, getWidth(), getHeight());
                 incoming = pv.scroll;
                 addView(incoming, new FrameLayout.LayoutParams(-1, -1));
                 incoming.setTranslationX(pendingDir > 0 ? -getWidth() : getWidth());
