@@ -1686,25 +1686,39 @@ public class MainActivity extends Activity {
         lastJuzShown = jz;
         lastHizbShown = hz;
         if (juzLbl != null) juzLbl.setText("الجزء " + ar(jz));
-        fitPageToScreen(area, pv);
     }
 
-    /** Shrinks a page's text just enough that the whole page fits on one screen (never below 15sp). */
-    void fitPageToScreen(final FrameLayout area, final PageViews page) {
-        area.post(() -> {
-            int viewport = area.getHeight() - dp(10);
-            if (viewport <= 0) return;
-            int content = page.card.getPaddingTop() + page.card.getPaddingBottom();
-            for (int i = 0; i < page.card.getChildCount(); i++) content += page.card.getChildAt(i).getHeight();
-            if (content <= viewport || content == 0) return;
-            float scale = (float) viewport / content * 0.985f;
-            float density = getResources().getDisplayMetrics().scaledDensity;
-            for (TextView t : page.bodies) {
+    /** The reading size used on every page; a page only ever shrinks from it, never past it. */
+    static final float BODY_SP = 19f;
+    static final float MIN_SP = 13f;
+
+    /**
+     * Measures a page off-screen and shrinks its text until the whole page fits the viewport, so
+     * the page never re-flows after it becomes visible. Called before the page is added.
+     */
+    void preparePage(PageViews pv, int viewportW, int viewportH) {
+        if (pv == null || pv.card == null) return;
+        int w = viewportW - dp(24);
+        int h = viewportH - dp(10);
+        if (w <= 0 || h <= 0) return;
+        float density = getResources().getDisplayMetrics().scaledDensity;
+        for (int pass = 0; pass < 4; pass++) {
+            pv.card.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int content = pv.card.getMeasuredHeight();
+            if (content <= h) return;
+            float scale = (float) h / content * 0.99f;
+            boolean changed = false;
+            for (TextView t : pv.bodies) {
                 float sp = t.getTextSize() / density;
-                float ns = Math.max(15f, Math.min(sp, sp * scale));
-                if (ns < sp) t.setTextSize(ns);
+                float ns = Math.max(MIN_SP, sp * scale);
+                if (ns < sp - 0.01f) {
+                    t.setTextSize(ns);
+                    changed = true;
+                }
             }
-        });
+            if (!changed) return;
+        }
     }
 
     /** One page: verses of this page running together, surah banners and the verse menu. */
@@ -1728,16 +1742,19 @@ public class MainActivity extends Activity {
             int j = i;
             while (j < to && verseAt(j)[0] == surah) j++;
 
-            LinearLayout banner = new LinearLayout(this);
-            banner.setOrientation(LinearLayout.HORIZONTAL);
-            banner.setGravity(Gravity.CENTER);
-            banner.setPadding(0, dp(12), 0, dp(4));
-            TextView bt = tv("سورة " + Content.SURAHS[surah - 1], 14, GREEN2, true);
-            bt.setGravity(Gravity.CENTER);
-            bt.setBackground(rounded(SOFT, 11));
-            bt.setPadding(dp(16), dp(6), dp(16), dp(6));
-            banner.addView(bt);
-            card.addView(banner);
+            // The banner marks where a surah really begins, not every page it runs onto.
+            if (verseAt(i)[1] == 1) {
+                LinearLayout banner = new LinearLayout(this);
+                banner.setOrientation(LinearLayout.HORIZONTAL);
+                banner.setGravity(Gravity.CENTER);
+                banner.setPadding(0, dp(12), 0, dp(4));
+                TextView bt = tv("سورة " + Content.SURAHS[surah - 1], 14, GREEN2, true);
+                bt.setGravity(Gravity.CENTER);
+                bt.setBackground(rounded(SOFT, 11));
+                bt.setPadding(dp(16), dp(6), dp(16), dp(6));
+                banner.addView(bt);
+                card.addView(banner);
+            }
 
             SpannableStringBuilder sb = new SpannableStringBuilder();
             final ArrayList<int[]> verses = new ArrayList<>();
@@ -1755,7 +1772,7 @@ public class MainActivity extends Activity {
 
             final TextView body = new TextView(this);
             body.setText(sb);
-            body.setTextSize(22);
+            body.setTextSize(BODY_SP);
             body.setTextColor(INK);
             try { body.setTypeface(getResources().getFont(R.font.amiri)); }
             catch (Exception ignored) { body.setTypeface(face(false)); }
@@ -1788,7 +1805,11 @@ public class MainActivity extends Activity {
             i = j;
         }
 
-        sv.addView(card);
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
+        holder.addView(card);
+        sv.addView(holder, new ScrollView.LayoutParams(-1, -1));
         out.scroll = sv;
         out.card = card;
         return out;
@@ -1819,19 +1840,25 @@ public class MainActivity extends Activity {
             slop = ViewConfiguration.get(c).getScaledTouchSlop();
         }
 
-        void showPage(PageViews pv, int pageNo, int slide) {
+        void showPage(final PageViews pv, final int pageNo, final int slide) {
             removeAllViews();
             current = pv.scroll;
             incoming = null;
             pendingDir = 0;
             locked = false;
             page = pageNo;
-            addView(current, new FrameLayout.LayoutParams(-1, -1));
-            if (slide != 0) {
-                current.setTranslationX(slide > 0 ? -dp(46) : dp(46));
-                current.setAlpha(0.5f);
-                current.animate().translationX(0f).alpha(1f).setDuration(180).start();
-            }
+            final Runnable add = () -> {
+                preparePage(pv, getWidth(), getHeight());
+                addView(current, new FrameLayout.LayoutParams(-1, -1));
+                if (slide != 0) {
+                    current.setTranslationX(slide > 0 ? -dp(46) : dp(46));
+                    current.setAlpha(0.5f);
+                    current.animate().translationX(0f).alpha(1f).setDuration(180).start();
+                }
+            };
+            // The first page is built before the container has been measured; fit it as soon as
+            // there is a size to fit to, and only then show it.
+            if (getWidth() > 0 && getHeight() > 0) add.run(); else post(add);
         }
 
         /** Builds the page the finger is pulling in, parked just off the side it comes from. */
@@ -1845,10 +1872,10 @@ public class MainActivity extends Activity {
             int ni = page + pendingDir;
             if (builder != null && ni >= 1 && ni <= MUSHAF_PAGES) {
                 PageViews pv = builder.build(ni);
+                preparePage(pv, getWidth(), getHeight());
                 incoming = pv.scroll;
                 addView(incoming, new FrameLayout.LayoutParams(-1, -1));
                 incoming.setTranslationX(pendingDir > 0 ? -getWidth() : getWidth());
-                fitPageToScreen(this, pv);
             }
         }
 
