@@ -17,24 +17,48 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build APK
-        run: gradle assembleDebug --no-daemon
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::KEYSTORE_BASE64 secret is missing — refusing to build an unsigned release."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/noor-release.jks"
+          echo "NOOR_KEYSTORE_PATH=$RUNNER_TEMP/noor-release.jks" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        env:
+          NOOR_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          NOOR_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          NOOR_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon
+      - name: Verify the APK is signed and not debuggable
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -l "$APK"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | head -20
+          "$BT/aapt2" dump badging "$APK" | grep -E "package:|application-debuggable" || true
+          if "$BT/aapt2" dump xmltree --file AndroidManifest.xml "$APK" | grep -q debuggable; then
+            echo "::error::APK is debuggable"; exit 1
+          fi
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: noor-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
       - name: Publish preview release (design-c)
         if: github.ref == 'refs/heads/design-c'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk noor-design-c.apk
-          gh release create design-c-preview noor-design-c.apk --prerelease --title "معاينة تصميم C — نُور 4.1" --notes "نسخة معاينة لتصميم C على فرع design-c. ليست إصداراً نهائياً وليست على main. التصميم الجديد: خلفية بيضاء، كروت ناعمة، لون واحد، خط IBM Plex Sans Arabic." || gh release upload design-c-preview noor-design-c.apk --clobber
+          cp app/build/outputs/apk/release/app-release.apk noor-design-c.apk
+          gh release create design-c-preview noor-design-c.apk --prerelease --title "معاينة تصميم C — نُور 4.1" --notes "نسخة معاينة لتصميم C على فرع design-c. ليست إصداراً نهائياً وليست على main. موقّعة بمفتاح الإصدار." || gh release upload design-c-preview noor-design-c.apk --clobber
       - name: Publish release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk noor.apk
+          cp app/build/outputs/apk/release/app-release.apk noor.apk
           gh release create v4.0 noor.apk --title "نُور 4.0" --notes "تطبيق نُور الإسلامي — مجاني بالكامل، يعمل بدون إنترنت، صدقة جارية. حمّل noor.apk وثبّته." || gh release upload v4.0 noor.apk --clobber

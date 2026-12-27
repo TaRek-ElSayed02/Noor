@@ -1886,6 +1886,23 @@ public class MainActivity extends Activity {
     }
 
     // ---------- more menu ----------
+    View aboutView() {
+        LinearLayout page = pageWithHeader("عن صاحب التطبيق", null);
+        LinearLayout body = column();
+        page.addView(body);
+        LinearLayout c = card();
+        c.setPadding(dp(18), dp(20), dp(18), dp(20));
+        TextView msg = tv(Content.ABOUT_TEXT, 16, INK, false);
+        msg.setGravity(Gravity.START);
+        msg.setLineSpacing(dp(4), 1.6f);
+        c.addView(msg);
+        TextView name = tv(Content.ABOUT_NAME, 14, GREEN, true);
+        name.setPadding(0, dp(18), 0, 0);
+        c.addView(name);
+        body.addView(c);
+        return scroll(page);
+    }
+
     View moreView() {
         LinearLayout page = pageWithHeader("المزيد", "الأذكار والمسبحة والقبلة والإحصائيات والإعدادات");
         LinearLayout body = column(); page.addView(body);
@@ -1899,6 +1916,7 @@ public class MainActivity extends Activity {
             {"المستويات والإنجازات", "مستواك الحالي وإنجازاتك"},
             {"حصاد أمس", "ملخص عباداتك أمس"},
             {"الإعدادات", "المدينة والمواقيت والإشعارات والنقاط والنسخ الاحتياطي"},
+            {"عن صاحب التطبيق", "كلمة من طارق السيد"},
         };
         for (int i = 0; i < items.length; i++) {
             final int idx = i;
@@ -1915,7 +1933,8 @@ public class MainActivity extends Activity {
                     case 5: open(() -> statsView()); break;
                     case 6: open(() -> achievementsView()); break;
                     case 7: open(() -> reviewView(Db.dayKeyOffset(-1))); break;
-                    default: open(() -> settingsView()); break;
+                    case 8: open(() -> settingsView()); break;
+                    default: open(() -> aboutView()); break;
                 }
             });
             body.addView(c);

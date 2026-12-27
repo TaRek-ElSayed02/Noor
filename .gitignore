@@ -5,3 +5,8 @@ build/
 app/build/
 .gradle/
 local.properties
+
+# release signing material — never commit
+*.jks
+*.keystore
+keystore.properties
