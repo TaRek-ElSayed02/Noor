@@ -1560,7 +1560,7 @@ public class MainActivity extends Activity {
         int p = pageInJuz(jn, f);
         if (p == shown[0]) return;
         shown[0] = p;
-        lbl.setText("صفحة " + ar(p) + " / " + ar(604));
+        lbl.setText("صفحة " + ar(p) + " من " + ar(604));
     }
 
     /** Page number inside the 604-page mushaf, from the position inside the juz (20 pages each). */
@@ -1583,7 +1583,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.addView(header("الجزء " + ar(jn),
-                "من سورة " + Content.SURAHS[sFirst - 1] + " — الآية " + ar(aFirst)));
+                "يبدأ من سورة " + Content.SURAHS[sFirst - 1] + " — الآية " + ar(aFirst)));
 
         final LinearLayout pageCol = new LinearLayout(this);
         pageCol.setOrientation(LinearLayout.VERTICAL);
