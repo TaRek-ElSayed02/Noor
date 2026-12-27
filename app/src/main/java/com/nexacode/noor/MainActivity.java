@@ -1567,6 +1567,13 @@ public class MainActivity extends Activity {
 
     interface Pager { void turn(int delta); }
 
+    /** The views of one rendered page, so the text can be shrunk to fit one screen. */
+    static class PageViews {
+        ScrollView scroll;
+        LinearLayout card;
+        ArrayList<TextView> bodies = new ArrayList<>();
+    }
+
     final java.util.HashMap<Integer, JuzData> juzCache = new java.util.HashMap<>();
 
     JuzData juzData(int juz) {
@@ -1681,21 +1688,41 @@ public class MainActivity extends Activity {
                      TextView pageLbl, MushafBar bar, int pageCount, Pager pager) {
         int slide = dir[0];
         dir[0] = 0;
-        View page = pageView(d, jn, pageIdx, pager);
+        final PageViews page = pageView(d, jn, pageIdx, pager);
         area.removeAllViews();
-        area.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        area.addView(page.scroll, new FrameLayout.LayoutParams(-1, -1));
         bar.setFraction(pageCount <= 1 ? 0f : pageIdx / (float) (pageCount - 1));
         pageLbl.setText("صفحة " + ar(pageNumberOf(jn, pageIdx)) + " من " + ar(30 * PAGES_PER_JUZ));
         prefs.edit().putInt("last_juz", jn).putInt("last_juz_page", pageIdx).apply();
         if (slide != 0) {
-            page.setTranslationX(slide > 0 ? dp(46) : -dp(46));
-            page.setAlpha(0.45f);
-            page.animate().translationX(0f).alpha(1f).setDuration(170).start();
+            page.scroll.setTranslationX(slide > 0 ? dp(46) : -dp(46));
+            page.scroll.setAlpha(0.45f);
+            page.scroll.animate().translationX(0f).alpha(1f).setDuration(170).start();
         }
+        fitPageToScreen(area, page);
+    }
+
+    /** Shrinks a page's text just enough that the whole page fits on one screen (never below 15sp). */
+    void fitPageToScreen(final FrameLayout area, final PageViews page) {
+        area.post(() -> {
+            int viewport = area.getHeight() - dp(10);
+            if (viewport <= 0) return;
+            int content = page.card.getPaddingTop() + page.card.getPaddingBottom();
+            for (int i = 0; i < page.card.getChildCount(); i++) content += page.card.getChildAt(i).getHeight();
+            if (content <= viewport || content == 0) return;
+            float scale = (float) viewport / content * 0.985f;
+            float density = getResources().getDisplayMetrics().scaledDensity;
+            for (TextView t : page.bodies) {
+                float sp = t.getTextSize() / density;
+                float ns = Math.max(15f, Math.min(sp, sp * scale));
+                if (ns < sp) t.setTextSize(ns);
+            }
+        });
     }
 
     /** One page: verses of this page running together, surah banners, verse menu, page-turn buttons. */
-    View pageView(final JuzData d, final int jn, final int pageIdx, final Pager pager) {
+    PageViews pageView(final JuzData d, final int jn, final int pageIdx, final Pager pager) {
+        final PageViews out = new PageViews();
         final ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
 
@@ -1770,6 +1797,7 @@ public class MainActivity extends Activity {
                 return true;
             });
             card.addView(body);
+            out.bodies.add(body);
             i = j;
         }
 
@@ -1798,7 +1826,9 @@ public class MainActivity extends Activity {
             }
         });
         sv.setOnTouchListener((v, e) -> { gd.onTouchEvent(e); return false; });
-        return sv;
+        out.scroll = sv;
+        out.card = card;
+        return out;
     }
 
     /** Long-press menu for one verse: bookmark, copy, share. */
