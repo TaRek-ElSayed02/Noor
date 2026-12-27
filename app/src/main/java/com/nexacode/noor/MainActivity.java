@@ -276,7 +276,12 @@ public class MainActivity extends Activity {
             case 0: currentScreen = this::homeView; break;
             case 1: currentScreen = this::trackerView; break;
             case 2: currentScreen = this::nawafilView; break;
-            case 3: currentScreen = this::quranHomeView; break;
+            case 3:
+                currentScreen = () -> {
+                    int lj = prefs.getInt("last_juz", 0);
+                    return lj > 0 ? juzView(lj) : juzView(1);
+                };
+                break;
             default: currentScreen = this::moreView; break;
         }
         mount(currentScreen.build());
@@ -1619,8 +1624,18 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.addView(header("الجزء " + ar(jn),
-                "يبدأ من سورة " + Content.SURAHS[sFirst - 1] + " — الآية " + ar(aFirst)));
+        LinearLayout hdr = header("الجزء " + ar(jn),
+                "يبدأ من سورة " + Content.SURAHS[sFirst - 1] + " — الآية " + ar(aFirst));
+        TextView indexChip = tv("فهرس السور", 12, GREEN2, true);
+        indexChip.setGravity(Gravity.CENTER);
+        indexChip.setBackground(rounded(SOFT, 11));
+        indexChip.setPadding(dp(12), dp(8), dp(12), dp(8));
+        indexChip.setOnClickListener(v -> open(() -> quranHomeView()));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-2, -2);
+        ilp.setMarginStart(dp(8));
+        ilp.gravity = Gravity.CENTER_VERTICAL;
+        hdr.addView(indexChip, ilp);
+        root.addView(hdr);
 
         final FrameLayout area = new FrameLayout(this);
 
