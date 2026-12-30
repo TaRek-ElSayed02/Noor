@@ -2575,11 +2575,15 @@ public class MainActivity extends Activity {
                 float spaceW = Math.max(1f, ink.measureText(" "));
                 for (int j = r[0]; j < r[1] && j < flowLines.length; j++) {
                     float baseline = y + flowGrid * 0.76f;
-                    if (flowLineKind[j] != WORD) {
+                    if (flowLineKind[j] == HEAD) {
+                        drawSurahBand(c, left, right, y, flowGrid, j, head);
+                    } else if (flowLineKind[j] == BASM) {
+                        // The basmala is a normal line of the text: same font, same size, in ink.
                         int wi = flowLines[j][0];
                         int[] wd = flowWords.get(wi);
-                        Paint use = flowLineKind[j] == HEAD ? head : accent;
-                        c.drawText(flowText, wd[0], wd[1], w / 2f, baseline, use);
+                        Paint bp = new Paint(ink);
+                        bp.setTextAlign(Paint.Align.CENTER);
+                        c.drawText(flowText, wd[0], wd[1], w / 2f, baseline, bp);
                     } else {
                         int a = flowLines[j][0], b = flowLines[j][1];
                         float sum = 0f;
@@ -2614,6 +2618,45 @@ public class MainActivity extends Activity {
                     }
                     y += flowGrid;
                 }
+            } catch (Throwable ignored) { }
+        }
+
+        /**
+         * The surah header exactly as a Madani mushaf prints it: a framed band with a double rule,
+         * a diamond at each end and the surah name centred inside. It sits on one line of the flow,
+         * so it is measured with the text and can never be the last thing on a page.
+         */
+        void drawSurahBand(Canvas c, float left, float right, float top, float h, int line, Paint namePaint) {
+            try {
+                float pad = h * 0.10f;
+                RectF r = new RectF(left, top + pad, right, top + h - pad);
+                Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fill.setColor(PAGE_BAND);
+                c.drawRoundRect(r, dp(5), dp(5), fill);
+                Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+                stroke.setStyle(Paint.Style.STROKE);
+                stroke.setColor(GREEN);
+                stroke.setStrokeWidth(1.2f * getResources().getDisplayMetrics().density);
+                c.drawRoundRect(r, dp(5), dp(5), stroke);
+                RectF in = new RectF(r.left + dp(3), r.top + dp(3), r.right - dp(3), r.bottom - dp(3));
+                stroke.setStrokeWidth(0.8f * getResources().getDisplayMetrics().density);
+                c.drawRoundRect(in, dp(3), dp(3), stroke);
+                Paint d = new Paint(Paint.ANTI_ALIAS_FLAG);
+                d.setColor(GREEN);
+                float cy = (r.top + r.bottom) / 2f;
+                for (int side = 0; side < 2; side++) {
+                    float cx = side == 0 ? r.left + dp(14) : r.right - dp(14);
+                    c.save();
+                    c.rotate(45f, cx, cy);
+                    c.drawRect(cx - dp(4), cy - dp(4), cx + dp(4), cy + dp(4), d);
+                    c.restore();
+                }
+                int wi = flowLines[line][0];
+                int[] wd = flowWords.get(wi);
+                Paint np = new Paint(namePaint);
+                np.setTextAlign(Paint.Align.CENTER);
+                np.setTextSize(np.getTextSize() * 0.92f);
+                c.drawText(flowText, wd[0], wd[1], (left + right) / 2f, cy + np.getTextSize() * 0.34f, np);
             } catch (Throwable ignored) { }
         }
 
