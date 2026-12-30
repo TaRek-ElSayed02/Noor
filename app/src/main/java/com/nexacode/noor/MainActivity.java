@@ -1978,12 +1978,18 @@ public class MainActivity extends Activity {
             int lines0 = Math.max(1, l0.getLineCount());
             float sp = base * GRID_LINES / lines0;
             if (!(sp > 0f) || Float.isNaN(sp) || Float.isInfinite(sp)) return base;
-            sp = Math.max(base * 0.72f, Math.min(base * 1.60f, sp));
+            sp = Math.max(base * 0.55f, Math.min(base * 1.90f, sp));
             sp = safeSp(sp);
-            for (int i = 0; i < 14; i++) {
+            for (int i = 0; i < 10; i++) {
                 StaticLayout l = makeLayout(text, sp, textW, lineH);
-                if (l.getLineCount() <= GRID_LINES && layoutLineHeight(l, sp) <= lineH + 0.5f) break;
-                sp = Math.max(6f, sp * 0.93f);
+                int n = l.getLineCount();
+                if (n == GRID_LINES && layoutLineHeight(l, sp) <= lineH + 0.5f) break;
+                float factor = n > 0 ? (GRID_LINES / (float) n) : 1f;
+                if (factor > 1.25f) factor = 1.25f;
+                if (factor < 0.80f) factor = 0.80f;
+                float next = sp * factor;
+                next = Math.max(base * 0.55f, Math.min(base * 1.90f, next));
+                sp = safeSp(next);
             }
             return safeSp(sp);
         } catch (Throwable t) {
@@ -2043,50 +2049,6 @@ public class MainActivity extends Activity {
         }
 
         float usedSp = 15f;
-        static class LineBox { StaticLayout lay; int top; }
-        ArrayList<LineBox> lineBoxes = new ArrayList<>();
-
-        /**
-         * Every line is stretched to exactly the content width, so both edges are flush on every
-         * page: the line's own advance is measured and the line is drawn with that horizontal
-         * scale. Android will not justify Arabic by itself, which is why this is done here.
-         */
-        void buildLineBoxes(int textW) {
-            lineBoxes = new ArrayList<>();
-            try {
-                if (layout == null || text == null || textW <= 0) return;
-                TextPaint base = layout.getPaint();
-                int n = layout.getLineCount();
-                for (int i = 0; i < n; i++) {
-                    int st = layout.getLineStart(i), en = layout.getLineEnd(i);
-                    while (en > st && Character.isWhitespace(text.charAt(en - 1))) en--;
-                    if (en <= st) continue;
-                    CharSequence seg = text.subSequence(st, en);
-                    float wLine = layout.getLineWidth(i);
-                    TextPaint tp = new TextPaint(base);
-                    if (wLine > 0f && !Float.isNaN(wLine) && !Float.isInfinite(wLine)) {
-                        float f = textW / wLine;
-                        if (f > 1.002f && !Float.isNaN(f) && !Float.isInfinite(f)) {
-                            tp.setTextScaleX(Math.min(f, 1.8f));
-                        }
-                    }
-                    StaticLayout mini = StaticLayout.Builder
-                            .obtain(seg, 0, seg.length(), tp, Math.max(1, textW))
-                            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                            .setIncludePad(false)
-                            .setLineSpacing(0f, 1.0f)
-                            .setTextDirection(TextDirectionHeuristics.RTL)
-                            .build();
-                    LineBox lb = new LineBox();
-                    lb.lay = mini;
-                    lb.top = layout.getLineTop(i);
-                    lineBoxes.add(lb);
-                }
-            } catch (Throwable t) {
-                lineBoxes = new ArrayList<>();
-            }
-        }
-
         void build(int w, int h) {
             try {
                 if (w <= 0 || h <= 0) return;
@@ -2096,7 +2058,6 @@ public class MainActivity extends Activity {
                 float lineH = gridLineH(h, page);
                 usedSp = fitPageSp(text, textW, lineH);
                 layout = makeLayout(text, usedSp, textW, lineH);
-                buildLineBoxes(textW);
                 segStart = new int[spans.size()];
                 segSurah = new int[spans.size()];
                 segAyah = new int[spans.size()];
@@ -2133,8 +2094,8 @@ public class MainActivity extends Activity {
             p.setTextSize(dp(11));
             p.setColor(PAGE_QUIET);
             int[] fv = verseAt(pageFirstVerse(page));
-            c.drawText("الجزء " + ar(juzOf(fv[0], fv[1])), dp(14), dp(18), p);
-            String top = band ? "سورة " + surahName : "سورة " + Content.SURAHS[fv[0] - 1];
+            c.drawText("\u0627\u0644\u062c\u0632\u0621 " + ar(juzOf(fv[0], fv[1])), dp(14), dp(18), p);
+            String top = band ? "\u0633\u0648\u0631\u0629 " + surahName : "\u0633\u0648\u0631\u0629 " + Content.SURAHS[fv[0] - 1];
             p.setTextAlign(Paint.Align.RIGHT);
             c.drawText(top, w - dp(14), dp(18), p);
 
@@ -2166,7 +2127,7 @@ public class MainActivity extends Activity {
                 bt.setTextSize(dp(19));
                 bt.setColor(GREEN);
                 bt.setTextAlign(Paint.Align.CENTER);
-                c.drawText("سورة " + surahName, w / 2f, cy + dp(6), bt);
+                c.drawText("\u0633\u0648\u0631\u0629 " + surahName, w / 2f, cy + dp(6), bt);
 
                 if (basmala) {
                     Paint bp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -2178,19 +2139,7 @@ public class MainActivity extends Activity {
                 }
             }
 
-            if (!lineBoxes.isEmpty()) {
-                for (LineBox lb : lineBoxes) {
-                    c.save();
-                    c.translate(dp(14), mushafBodyTop(page) + lb.top);
-                    lb.lay.draw(c);
-                    c.restore();
-                }
-            } else if (layout != null) {
-                c.save();
-                c.translate(dp(14), mushafBodyTop(page));
-                layout.draw(c);
-                c.restore();
-            }
+            drawJustifiedLines(c, w);
 
             Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
             try { fp.setTypeface(getResources().getFont(R.font.amiri)); } catch (Exception ignored) { }
@@ -2200,40 +2149,60 @@ public class MainActivity extends Activity {
             c.drawText(ar(page), w / 2f, h - dp(8), fp);
         }
 
-        /** The closing line is stretched to the full width so both edges end flush, like print. */
-        void drawLastLine(Canvas c, int w, int lastTop) {
-            try {
-                if (layout == null || text == null) return;
-                int last = layout.getLineCount() - 1;
-                if (last < 0) return;
-                int s0 = layout.getLineStart(last), s1 = layout.getLineEnd(last);
+        /**
+         * Every line is drawn word by word at one constant glyph size: the words keep their own
+         * width and the extra space is shared out between them, so both edges are flush and no
+         * line is ever stretched larger than another. This is how a printed mushaf justifies.
+         */
+        void drawJustifiedLines(Canvas c, int w) {
+            if (layout == null || text == null) return;
+            float left = dp(14), right = w - dp(14);
+            float contentW = right - left;
+            if (contentW <= 0) return;
+            Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ink.set(layout.getPaint());
+            ink.setColor(PAGE_INK);
+            ink.setTextAlign(Paint.Align.RIGHT);
+            Paint accent = new Paint(ink);
+            accent.setColor(GREEN);
+            int lines = layout.getLineCount();
+            float baseY = mushafBodyTop(page);
+            for (int i = 0; i < lines; i++) {
+                int s0 = layout.getLineStart(i), s1 = layout.getLineEnd(i);
                 while (s1 > s0 && Character.isWhitespace(text.charAt(s1 - 1))) s1--;
-                if (s1 <= s0) return;
-                int textW = w - 2 * dp(14);
-                TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                tp.set(layout.getPaint());
-                CharSequence line = text.subSequence(s0, s1);
-                float natural = tp.measureText(line, 0, line.length());
-                if (natural > 1f && !Float.isNaN(natural) && !Float.isInfinite(natural)) {
-                    float factor = textW / natural;
-                    if (factor > 1.005f && factor <= 1.45f && !Float.isNaN(factor) && !Float.isInfinite(factor)) {
-                        tp.setTextScaleX(factor);
-                    }
+                if (s1 <= s0) continue;
+                java.util.ArrayList<int[]> words = new java.util.ArrayList<>();
+                int k = s0;
+                while (k < s1) {
+                    while (k < s1 && Character.isWhitespace(text.charAt(k))) k++;
+                    int st = k;
+                    while (k < s1 && !Character.isWhitespace(text.charAt(k))) k++;
+                    if (k > st) words.add(new int[]{st, k});
                 }
-                StaticLayout mini = StaticLayout.Builder
-                        .obtain(line, 0, line.length(), tp, Math.max(1, textW))
-                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setIncludePad(false)
-                        .setLineSpacing(0f, 1.0f)
-                        .setTextDirection(TextDirectionHeuristics.RTL)
-                        .build();
-                c.save();
-                c.translate(dp(14), mushafBodyTop(page) + lastTop);
-                mini.draw(c);
-                c.restore();
-            } catch (Throwable ignored) { }
+                if (words.isEmpty()) continue;
+                float total = 0f;
+                for (int[] wd : words) total += ink.measureText(text, wd[0], wd[1]);
+                int gaps = words.size() - 1;
+                float extra = 0f;
+                if (gaps > 0 && total < contentW) {
+                    extra = (contentW - total) / gaps;
+                    // Never open a gap wider than three normal spaces: a short closing line keeps
+                    // its natural spacing instead of turning into rivers.
+                    float spaceW = ink.measureText(" ");
+                    if (spaceW > 0f && extra > spaceW * 3f) extra = spaceW * 3f;
+                }
+                float x = right;
+                float y = baseY + layout.getLineBaseline(i);
+                for (int[] wd : words) {
+                    Paint use = text.charAt(wd[0]) == 0x06DD ? accent : ink;
+                    float ww = use.measureText(text, wd[0], wd[1]);
+                    c.drawText(text, wd[0], wd[1], x, y, use);
+                    x -= ww + extra;
+                }
+            }
         }
 
+        /** The closing line is stretched to the full width so both edges end flush, like print. */
         @Override public boolean onTouchEvent(MotionEvent e) {
             gesture.onTouchEvent(e);
             return true;
