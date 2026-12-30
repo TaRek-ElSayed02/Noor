@@ -3976,7 +3976,7 @@ public class MainActivity extends Activity {
         big.setBackground(gradient(SOFT, CARD, 18));
         // Fixed height, so a short meaning never pulls the buttons up and a long one never pushes
         // them down: the card is the same size on every name and the content sits centred in it.
-        LinearLayout.LayoutParams bigLp = new LinearLayout.LayoutParams(-1, dp(330));
+        LinearLayout.LayoutParams bigLp = new LinearLayout.LayoutParams(-1, dp(360));
         bigLp.setMargins(dp(16), dp(6), dp(16), dp(6));
         big.setLayoutParams(bigLp);
         final TextView num = tv("", 13, MUTED, false);
