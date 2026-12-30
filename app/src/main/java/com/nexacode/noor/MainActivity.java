@@ -271,7 +271,9 @@ public class MainActivity extends Activity {
         currentScreen = s;
         backVisible = !history.isEmpty();
         pendingKey = key;
-        mount(s.build());
+        liveUpdate = null;
+        View built = s.build();
+        mount(built);
     }
 
     void replaceScreen(Screen s) { replaceScreen(s, ""); }
@@ -280,7 +282,9 @@ public class MainActivity extends Activity {
         currentScreen = s;
         backVisible = !history.isEmpty();
         pendingKey = key;
-        mount(s.build());
+        liveUpdate = null;
+        View built = s.build();
+        mount(built);
     }
 
     void goBack() {
@@ -321,8 +325,66 @@ public class MainActivity extends Activity {
             default: currentScreen = this::moreView; break;
         }
         pendingKey = "tab:" + idx;
-        mount(currentScreen.build());
-    }    void refresh() { showTab(currentTab); }
+        liveUpdate = null;
+        View built = currentScreen.build();
+        mount(built);
+    }    /** The live screen's in-place updater; a refresh runs this instead of rebuilding. */
+    Runnable liveUpdate;
+
+    // Widgets kept alive so a change repaints only what changed.
+    final TextView[] homeAdhkarSubs = new TextView[3];
+    final TextView[] homeAdhkarDots = new TextView[3];
+    final TextView[] homeCells = new TextView[5];
+    final TextView[] homeCellNames = new TextView[5];
+    final TextView[] homeCellTimes = new TextView[5];
+    TextView homeWirdVal, homePct;
+    BarView homeBar, homeWirdBar;
+
+    void paintDot(TextView dot, boolean done) {
+        if (dot == null) return;
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(done ? GREEN : Color.TRANSPARENT);
+        d.setStroke(dp(2), done ? GREEN : MUTED);
+        dot.setBackground(d);
+        dot.setText(done ? "✓" : "");
+        dot.setTextColor(Color.WHITE);
+        dot.setTextSize(12);
+        dot.setGravity(Gravity.CENTER);
+    }
+
+    /** Repaints the home screen from the database, touching only the widgets that carry state. */
+    void updateHome() {
+        String today = Db.today();
+        for (int k = 0; k < 5; k++) {
+            int idx = TRACKED[k];
+            boolean done = db.getLog(today, "prayer", PRAYER_KEYS[idx]) > 0;
+            paintDot(homeCells[k], done);
+            if (homeCellNames[k] != null) homeCellNames[k].setTextColor(done ? MUTED : INK);
+        }
+        for (int k = 0; k < 3; k++) {
+            String key = k == 0 ? "morning" : k == 1 ? "evening" : "sleep";
+            boolean done = db.getLog(today, "adhkar", key) > 0;
+            if (homeAdhkarSubs[k] != null)
+                homeAdhkarSubs[k].setText(done ? "مكتملة · +" + pts("adhkar", 10) + " نقطة"
+                        : k == 2 ? "قبل النوم" : "لم تكتمل بعد");
+            paintDot(homeAdhkarDots[k], done);
+        }
+        int pages = db.getLog(today, "quran_pages", "pages");
+        int goal = prefs.getInt("quran_goal", 10);
+        if (homeWirdVal != null) homeWirdVal.setText(pages + " / " + goal);
+        if (homeWirdBar != null) homeWirdBar.setRatio(goal <= 0 ? 0 : Math.min(1f, (float) pages / goal));
+        float ratio = dayProgressRatio(today);
+        if (homePct != null) homePct.setText(Math.round(ratio * 100) + "%");
+        if (homeBar != null) homeBar.setRatio(ratio);
+    }
+
+    void refresh() {
+        if (liveUpdate != null) {
+            try { liveUpdate.run(); return; } catch (Throwable ignored) { }
+        }
+        showTab(currentTab);
+    }
 
     // ---------- UI helpers ----------
     TextView tv(String text, float size, int color, boolean bold) {
@@ -494,6 +556,11 @@ public class MainActivity extends Activity {
         float frac;
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         BarView(Context ctx, float frac) { super(ctx); this.frac = frac; }
+        void setRatio(float f) {
+            if (Math.abs(f - frac) < 0.001f) return;
+            frac = f;
+            invalidate();
+        }
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth(), h = getHeight();
             paint.setColor(TRACK);
@@ -614,10 +681,12 @@ public class MainActivity extends Activity {
         LinearLayout strip = card();
         strip.setOrientation(LinearLayout.HORIZONTAL);
         strip.setPadding(dp(6), dp(6), dp(6), dp(6));
+        int k0 = 0;
         for (int i : TRACKED) {
             final int idx = i;
             boolean done = db.getLog(today, "prayer", PRAYER_KEYS[i]) > 0;
             boolean active = i == nextIdx;
+            final int slotIdx = k0;
             LinearLayout cell = new LinearLayout(this);
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER);
@@ -639,7 +708,12 @@ public class MainActivity extends Activity {
             mlp.gravity = Gravity.CENTER_HORIZONTAL;
             cell.addView(mark, mlp);
             cell.setOnClickListener(v -> { togglePrayer(idx); refresh(); });
+            int slot = k0;
+            homeCells[slotIdx] = mark;
+            homeCellNames[slotIdx] = (TextView) cell.getChildAt(0);
+            homeCellTimes[slotIdx] = tm;
             strip.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+            k0++;
         }
         body.addView(strip);
 
@@ -653,8 +727,10 @@ public class MainActivity extends Activity {
         float ratio = dayProgressRatio(today);
         LinearLayout c1 = cardFlat();
         c1.addView(tv("إنجاز اليوم", 12, MUTED, false));
-        c1.addView(tv(Math.round(ratio * 100) + "%", 22, INK, true));
+        homePct = tv(Math.round(ratio * 100) + "%", 22, INK, true);
+        c1.addView(homePct);
         BarView b1 = new BarView(this, ratio);
+        homeBar = b1;
         LinearLayout.LayoutParams blp1 = new LinearLayout.LayoutParams(-1, dp(6));
         blp1.topMargin = dp(10);
         c1.addView(b1, blp1);
@@ -737,6 +813,7 @@ public class MainActivity extends Activity {
         };
         fillNextPrayer(nextName, nextTime, nextIn);
         pendingTicker = update;
+        liveUpdate = this::updateHome;
         return scroll(page);
     }
 
@@ -787,6 +864,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(26), dp(26));
         dlp.setMarginStart(dp(10));
         row.addView(dot, dlp);
+        homeAdhkarSubs[morning ? 0 : 1] = (TextView) col.getChildAt(1);
+        homeAdhkarDots[morning ? 0 : 1] = dot;
         dot.setOnClickListener(v -> {
             if (db.getLog(today, "adhkar", key) > 0) {
                 db.deleteLog(today, "adhkar", key);
@@ -812,7 +891,22 @@ public class MainActivity extends Activity {
         col.addView(tv("أذكار النوم", 15, INK, true));
         col.addView(tv(done ? "مكتملة · +" + pts("adhkar", 10) + " نقطة" : "قبل النوم", 12, MUTED, false));
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(checkDot(done), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        final TextView sub = (TextView) col.getChildAt(1);
+        final TextView dot = checkDot(done);
+        row.addView(dot, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        dot.setOnClickListener(v -> {
+            if (db.getLog(today, "adhkar", "sleep") > 0) {
+                db.deleteLog(today, "adhkar", "sleep");
+                db.revoke(today, "adhkar", "sleep");
+            } else {
+                db.setLog(today, "adhkar", "sleep", 1);
+                db.award(today, "adhkar", "sleep", pts("adhkar", 10));
+                afterWorship("تقبل الله ✓ +" + pts("adhkar", 10) + " نقطة");
+            }
+            refresh();
+        });
+        homeAdhkarSubs[2] = sub;
+        homeAdhkarDots[2] = dot;
         row.setOnClickListener(v -> open(() -> adhkarDetailView(sectionByTitle("أذكار النوم"), "sleep"), "adhkar:أذكار النوم"));
         return row;
     }
@@ -918,10 +1012,12 @@ public class MainActivity extends Activity {
         LinearLayout wrow = rowWrap();
         wrow.setPadding(0, dp(10), 0, 0);
         TextView wval = tv(pages + " / " + goal, 20, INK, true);
+        homeWirdVal = wval;
         wval.setTextDirection(View.TEXT_DIRECTION_LTR);
         wrow.addView(wval, new LinearLayout.LayoutParams(0, -2, 1));
         wird.addView(wrow);
         BarView wb = new BarView(this, goal <= 0 ? 0 : Math.min(1f, (float) pages / goal));
+        homeWirdBar = wb;
         LinearLayout.LayoutParams wblp = new LinearLayout.LayoutParams(-1, dp(6));
         wblp.topMargin = dp(8);
         wird.addView(wb, wblp);
@@ -1017,6 +1113,7 @@ public class MainActivity extends Activity {
             extra.addView(row);
         }
         body.addView(extra);
+        liveUpdate = this::updateTracker;
         return scroll(page);
     }
 
@@ -1041,6 +1138,9 @@ public class MainActivity extends Activity {
         metaTv.setSingleLine(true);
         metaTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(metaTv);
+        final TextView rowName = (TextView) col.getChildAt(0);
+        trackerMeta[i] = metaTv;
+        trackerName[i] = rowName;
         row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
         if (done) {
             TextView jam = pill(jamaah ? "جماعة ✓" : "جماعة", jamaah);
@@ -1067,8 +1167,50 @@ public class MainActivity extends Activity {
         }
         TextView dot = checkDot(done);
         row.addView(dot, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        trackerDot[i] = dot;
         row.setOnClickListener(v -> { togglePrayer(i); refresh(); });
         return row;
+    }
+
+    final java.util.Map<String, TextView> naflMetaViews = new java.util.HashMap<>();
+
+    /** Repaints the nafl rows' rakah counts, nothing else. */
+    void updateNawafil() {
+        String today = Db.today();
+        for (java.util.Map.Entry<String, TextView> e : naflMetaViews.entrySet()) {
+            int rakahs = db.getLog(today, "nafl", e.getKey());
+            e.getValue().setText(rakahs > 0
+                    ? rakahs + " ركعة • +" + (rakahs * pts("nafl_rakah", 2)) + " نقطة"
+                    : "لم تُسجل اليوم");
+        }
+    }
+
+    final TextView[] trackerMeta = new TextView[6];
+    final TextView[] trackerName = new TextView[6];
+    final TextView[] trackerDot = new TextView[6];
+
+    /** Repaints the five prayer rows of the tracker, nothing else. */
+    void updateTracker() {
+        String today = Db.today();
+        double[] times = timesFor(Calendar.getInstance());
+        for (int i : TRACKED) {
+            boolean done = db.getLog(today, "prayer", PRAYER_KEYS[i]) > 0;
+            paintDot(trackerDot[i], done);
+            if (trackerName[i] != null) trackerName[i].setTextColor(done ? INK : INK);
+            if (trackerMeta[i] != null) {
+                String meta;
+                if (done) {
+                    long ts = db.getLogTs(today, "prayer", PRAYER_KEYS[i]);
+                    String at = new SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(ts));
+                    meta = at + "  ·  " + PrayerTimes.format(times[i]);
+                } else {
+                    meta = PrayerTimes.format(times[i]) + "  ·  +" + pts("prayer", 20) + " نقطة";
+                }
+                trackerMeta[i].setText(meta);
+            }
+        }
+        // The tracker carries the same adhkar rows and wird card; repaint those too.
+        updateHome();
     }
 
     void setQuranPages(int pages) {
@@ -1114,7 +1256,9 @@ public class MainActivity extends Activity {
             LinearLayout texts = new LinearLayout(this);
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.addView(tv(name, 16, INK, true));
-            texts.addView(tv(rakahs > 0 ? rakahs + " ركعة • +" + (rakahs * pts("nafl_rakah", 2)) + " نقطة" : "لم تُسجل اليوم", 12, MUTED, false));
+            TextView naflMeta = tv(rakahs > 0 ? rakahs + " ركعة • +" + (rakahs * pts("nafl_rakah", 2)) + " نقطة" : "لم تُسجل اليوم", 12, MUTED, false);
+            texts.addView(naflMeta);
+            naflMetaViews.put(name, naflMeta);
             row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
             Button minus = ghostBtn("−2");
             minus.setOnClickListener(v -> { setNafl(name, Math.max(0, rakahs - 2)); refresh(); });
@@ -1140,6 +1284,7 @@ public class MainActivity extends Activity {
         });
         add.addView(addBtn);
         body.addView(add);
+        liveUpdate = this::updateNawafil;
         return scroll(page);
     }
     void setNafl(String name, int rakahs) {
@@ -1190,12 +1335,29 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(0, dp(10), 0, 0);
-        row.addView(statBox("اليوم", ar(todaySections) + " قسم", ar(todayPoints) + " نقطة"), new LinearLayout.LayoutParams(0, -2, 1));
+        View boxA = statBox("اليوم", ar(todaySections) + " قسم", ar(todayPoints) + " نقطة");
+        View boxB = statBox("منذ البداية", ar(allSections) + " قسم", ar(allPoints) + " نقطة");
+        statVals[0] = (TextView) ((LinearLayout) boxA).getChildAt(1);
+        statSubs[0] = (TextView) ((LinearLayout) boxA).getChildAt(2);
+        statVals[1] = (TextView) ((LinearLayout) boxB).getChildAt(1);
+        statSubs[1] = (TextView) ((LinearLayout) boxB).getChildAt(2);
+        row.addView(boxA, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
         lp.setMarginStart(dp(10));
-        row.addView(statBox("منذ البداية", ar(allSections) + " قسم", ar(allPoints) + " نقطة"), lp);
+        row.addView(boxB, lp);
         c.addView(row);
         return c;
+    }
+
+    final TextView[] statVals = new TextView[4];
+    final TextView[] statSubs = new TextView[4];
+
+    void updateStats() {
+        String today = Db.today();
+        if (statVals[0] != null) statVals[0].setText(ar(db.countLogs(today, "adhkar")) + " قسم");
+        if (statSubs[0] != null) statSubs[0].setText(ar(db.pointsOnActivity(today, "adhkar")) + " نقطة");
+        if (statVals[1] != null) statVals[1].setText(ar(db.totalLogCount("adhkar")) + " قسم");
+        if (statSubs[1] != null) statSubs[1].setText(ar(db.totalPointsActivity("adhkar")) + " نقطة");
     }
 
     View statBox(String title, String value, String sub) {
@@ -1232,7 +1394,7 @@ public class MainActivity extends Activity {
      * moves to the next or the previous dhikr at any moment.
      */
     View adhkarDetailView(final Content.Section section, final String confirmKey) {
-        final java.util.List<Content.Dhikr> items = sectionItems(section);
+        final java.util.List<Content.Dhikr> items = new java.util.ArrayList<>(sectionItems(section));
         LinearLayout page = pageWithHeader(section.title, null);
         if (items.isEmpty()) {
             page.addView(tv("لا أذكار في هذا القسم بعد.", 15, MUTED, false));
@@ -1244,12 +1406,14 @@ public class MainActivity extends Activity {
             for (int i = 0; i < stored.length; i++) stored[i] = items.get(i).count;
             adhkarProgress.put(section.title, stored);
         }
-        final int[] rem = stored;
+        final int[][] remBox = new int[][]{stored};
+        final int[] rem = remBox[0];
         final int[] pos = new int[]{Math.max(0, Math.min(items.size() - 1,
                 prefs.getInt("adhkar_pos_" + section.title, 0)))};
 
         page.addView(adhkarStatsCard());
 
+        final Runnable[] showRef = new Runnable[1];
         // "+" adds his own dhikr to this very section, from the top of it.
         LinearLayout addRow = new LinearLayout(this);
         addRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1258,8 +1422,21 @@ public class MainActivity extends Activity {
         TextView plus = tv("➕  أضف ذكرك في هذا القسم", 14, GREEN2, true);
         plus.setBackground(rounded(SOFT, 12));
         plus.setPadding(dp(14), dp(10), dp(14), dp(10));
-        plus.setOnClickListener(v -> askCustomDhikr(section.title, () ->
-                replaceScreen(() -> adhkarDetailView(section, confirmKey), "adhkar:" + section.title)));
+        plus.setOnClickListener(v -> askCustomDhikr(section.title, () -> {
+            java.util.List<Content.Dhikr> fresh = sectionItems(section);
+            java.util.Map<String, Integer> keep = new java.util.HashMap<>();
+            for (int i = 0; i < items.size() && i < remBox[0].length; i++) keep.put(items.get(i).text, remBox[0][i]);
+            items.clear(); items.addAll(fresh);
+            int[] nr = new int[items.size()];
+            for (int i = 0; i < nr.length; i++) {
+                Integer was = keep.get(items.get(i).text);
+                nr[i] = was != null ? was : items.get(i).count;
+            }
+            remBox[0] = nr;
+            pos[0] = Math.max(0, items.size() - 1);
+            if (showRef[0] != null) showRef[0].run();
+            updateStats();
+        }));
         addRow.addView(plus, new LinearLayout.LayoutParams(-1, -2));
         page.addView(addRow);
 
@@ -1294,8 +1471,10 @@ public class MainActivity extends Activity {
         final LinearLayout footWrap = card();
         final Button confirm = primaryBtn("أتممت الأذكار ✓ احسب النقاط");
         final Button reset = ghostBtn("تصفير هذا القسم");
+        final Button del = ghostBtn("حذف هذا الذكر");
         footWrap.addView(confirm);
         footWrap.addView(reset);
+        footWrap.addView(del);
         page.addView(footWrap);
 
         final Runnable show = () -> {
@@ -1310,9 +1489,11 @@ public class MainActivity extends Activity {
             hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط على الرقم للعدّ" : "تم بحمد الله");
             posLbl.setText("الذكر " + ar(i + 1) + " من " + ar(items.size()));
             boolean last = i >= items.size() - 1;
+            del.setVisibility(d.ref.equals("ذكرك الخاص") ? View.VISIBLE : View.GONE);
             confirm.setVisibility(confirmKey != null && last && left == 0 ? View.VISIBLE : View.GONE);
             prefs.edit().putInt("adhkar_pos_" + section.title, i).apply();
         };
+        showRef[0] = show;
         show.run();
 
         final Runnable go = () -> {
@@ -1342,11 +1523,25 @@ public class MainActivity extends Activity {
             showTab(1);
         });
         reset.setOnClickListener(v -> {
-            for (int i = 0; i < rem.length; i++) rem[i] = items.get(i).count;
+            int[] r0 = remBox[0];
+            for (int i = 0; i < r0.length; i++) r0[i] = items.get(i).count;
             pos[0] = 0;
             show.run();
         });
+        del.setOnClickListener(v -> {
+            int i = Math.max(0, Math.min(items.size() - 1, pos[0]));
+            if (i >= items.size()) return;
+            removeCustomDhikr(items.get(i).text);
+            items.remove(i);
+            int[] nr = new int[items.size()];
+            for (int q = 0; q < nr.length; q++) nr[q] = items.get(q).count;
+            remBox[0] = nr;
+            pos[0] = Math.max(0, Math.min(items.size() - 1, i));
+            show.run();
+            updateStats();
+        });
 
+        liveUpdate = () -> { updateStats(); show.run(); };
         ScrollView sv = scroll(page);
         final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onSingleTapUp(MotionEvent e) { return false; }
