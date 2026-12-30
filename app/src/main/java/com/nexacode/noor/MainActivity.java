@@ -1471,7 +1471,6 @@ public class MainActivity extends Activity {
         }
         final boolean dbBacked = section.title.equals("أذكار إضافية");
         final int[][] remBox = new int[][]{stored};
-        final int[] rem = remBox[0];
         final int[] pos = new int[]{Math.max(0, Math.min(items.size() - 1,
                 prefs.getInt("adhkar_pos_" + section.title, 0)))};
 
@@ -1542,6 +1541,12 @@ public class MainActivity extends Activity {
         page.addView(footWrap);
 
         final Runnable show = () -> {
+            if (remBox[0].length != items.size()) {
+                int[] fixed = new int[items.size()];
+                for (int q = 0; q < fixed.length; q++)
+                    fixed[q] = q < remBox[0].length ? remBox[0][q] : items.get(q).count;
+                remBox[0] = fixed;
+            }
             int i = Math.max(0, Math.min(items.size() - 1, pos[0]));
             Content.Dhikr d = items.get(i);
             if (dbBacked) {
@@ -1556,7 +1561,7 @@ public class MainActivity extends Activity {
             String note = !d.virtue.isEmpty() ? d.virtue : d.ref;
             dnote.setText(note);
             dnote.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
-            int left = rem[i];
+            int left = remBox[0][i];
             dnum.setText(left > 0 ? ar(left) : "✓");
             hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط على الرقم للعدّ" : "تم بحمد الله");
             posLbl.setText("الذكر " + ar(i + 1) + " من " + ar(items.size()));
@@ -1591,11 +1596,11 @@ public class MainActivity extends Activity {
                 if (logged + 1 >= d0.count) handler.postDelayed(go, 650);
                 return;
             }
-            if (rem[i] > 0) {
-                rem[i]--;
-                vibrate(rem[i] == 0 ? 80 : 15);
+            if (remBox[0][i] > 0) {
+                remBox[0][i]--;
+                vibrate(remBox[0][i] == 0 ? 80 : 15);
                 show.run();
-                if (rem[i] == 0) handler.postDelayed(go, 650);
+                if (remBox[0][i] == 0) handler.postDelayed(go, 650);
             }
         };
         // Only the number counts; the rest of the page is inert so a stray tap adds nothing.
@@ -1736,10 +1741,15 @@ public class MainActivity extends Activity {
                 .setTitle("ذكر جديد")
                 .setView(box)
                 .setPositiveButton("حفظ", (d, w) -> {
-                    String t = text.getText().toString().trim();
-                    if (t.length() == 0) return;
-                    addCustomDhikr(t, Math.max(1, parseIntSafe(num, 33)), sectionTitle);
-                    if (after != null) after.run();
+                    try {
+                        String t = text.getText().toString().trim();
+                        if (t.length() == 0) { toast("اكتب نص الذكر"); return; }
+                        int n = Math.max(1, Math.min(10000, parseIntSafe(num, 33)));
+                        addCustomDhikr(t, n, sectionTitle);
+                        if (after != null) after.run();
+                    } catch (Throwable t2) {
+                        toast("تعذّر الحفظ، جرّب مرة أخرى");
+                    }
                 })
                 .setNegativeButton("إلغاء", null)
                 .show();
@@ -4106,7 +4116,18 @@ public class MainActivity extends Activity {
         return e;
     }
     int parseIntSafe(EditText e, int def) {
-        try { return Integer.parseInt(e.getText().toString().trim()); } catch (Exception ex) { return def; }
+        try {
+            String raw = e.getText().toString().trim();
+            StringBuilder ascii = new StringBuilder();
+            for (int i = 0; i < raw.length(); i++) {
+                char ch = raw.charAt(i);
+                if (ch >= 0x0660 && ch <= 0x0669) ascii.append((char) ('0' + (ch - 0x0660)));
+                else if (ch >= 0x06F0 && ch <= 0x06F9) ascii.append((char) ('0' + (ch - 0x06F0)));
+                else if (ch == '-' || (ch >= '0' && ch <= '9')) ascii.append(ch);
+            }
+            if (ascii.length() == 0) return def;
+            return Integer.parseInt(ascii.toString());
+        } catch (Exception ex) { return def; }
     }
 
     View settingsView() {
