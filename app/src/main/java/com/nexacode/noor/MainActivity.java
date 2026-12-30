@@ -1099,12 +1099,15 @@ public class MainActivity extends Activity {
             dname.setSingleLine(true);
             dname.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(dname);
-            col.addView(tv(count + " / " + dgoal + (count >= dgoal ? " ✓" : ""), 12, count >= dgoal ? GREEN : MUTED, false));
+            TextView dval = tv(count + " / " + dgoal + (count >= dgoal ? " ✓" : ""), 12, count >= dgoal ? GREEN : MUTED, false);
+            col.addView(dval);
+            extraDhikrVals[i] = dval;
             row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             TextView tap = pill("+10", false);
-            tap.setOnClickListener(v -> { addDhikr(idx, 10); refresh(); });
+            tap.setOnClickListener(v -> { addDhikr(idx, 10); updateExtraDhikr(); });
             TextView one = pill("اذكر", true);
-            one.setOnClickListener(v -> { addDhikr(idx, 1); refresh(); });
+            one.setOnClickListener(v -> { addDhikr(idx, 1); updateExtraDhikr(); });
+            row.setOnClickListener(v -> open(() -> adhkarDetailView(sectionByTitle("أذكار إضافية"), null), "adhkar:أذكار إضافية"));
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, dp(CHIP_H));
             tlp.setMarginStart(dp(6));
             row.addView(tap, tlp);
@@ -1173,6 +1176,20 @@ public class MainActivity extends Activity {
     }
 
     final java.util.Map<String, TextView> naflMetaViews = new java.util.HashMap<>();
+    final TextView[] extraDhikrVals = new TextView[Content.EXTRA_DHIKR.length];
+
+    /** Repaints the extra-dhikr rows' numbers in place, nothing else. */
+    void updateExtraDhikr() {
+        String today = Db.today();
+        int goal = prefs.getInt("dhikr_goal", 100);
+        for (int i = 0; i < Content.EXTRA_DHIKR.length && i < extraDhikrVals.length; i++) {
+            TextView v = extraDhikrVals[i];
+            if (v == null) continue;
+            int c = db.getLog(today, "dhikr", Content.EXTRA_DHIKR[i]);
+            v.setText(c + " / " + goal + (c >= goal ? " ✓" : ""));
+            v.setTextColor(c >= goal ? GREEN : MUTED);
+        }
+    }
 
     /** Repaints the nafl rows' rakah counts, nothing else. */
     void updateNawafil() {
@@ -1212,7 +1229,8 @@ public class MainActivity extends Activity {
                 trackerMeta[i].setText(meta);
             }
         }
-        // The tracker carries the same adhkar rows and wird card; repaint those too.
+        // The tracker carries the same adhkar rows, wird card and extra-dhikr rows.
+        updateExtraDhikr();
         updateHome();
     }
 
