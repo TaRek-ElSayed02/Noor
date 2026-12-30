@@ -3978,10 +3978,14 @@ public class MainActivity extends Activity {
         final TextView name = tv("", 44, GREEN, true);
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(10), 0, dp(10));
+        final TextView meaning = tv("", 17, INK, false);
+        meaning.setGravity(Gravity.CENTER);
+        meaning.setPadding(dp(6), 0, dp(6), dp(12));
         final TextView hint = tv("اضغط للاسم التالي · اسحب للتنقل", 12, MUTED, false);
         hint.setGravity(Gravity.CENTER);
         big.addView(num);
         big.addView(name);
+        big.addView(meaning);
         big.addView(hint);
         body.addView(big);
 
@@ -3999,6 +4003,7 @@ public class MainActivity extends Activity {
         final Runnable show = () -> {
             int i = Math.max(0, Math.min(total - 1, pos[0]));
             name.setText(Content.NAMES_OF_ALLAH[i]);
+            meaning.setText(Content.NAMES_MEANINGS[Math.max(0, Math.min(Content.NAMES_MEANINGS.length - 1, i))]);
             num.setText("الاسم " + ar(i + 1) + " من " + ar(total));
             if (i + 1 > seen[0]) seen[0] = i + 1;
             progLabel.setText("وصلت إلى " + ar(seen[0]) + " من " + ar(total) + " اسماً");
