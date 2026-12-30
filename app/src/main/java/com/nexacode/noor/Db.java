@@ -100,6 +100,22 @@ public class Db extends SQLiteOpenHelper {
         Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(SUM(points),0) FROM points_tx", null);
         int r = c.moveToFirst() ? c.getInt(0) : 0; c.close(); return r;
     }
+    /** Points earned today for one activity, from the same points_tx ledger. */
+    public int pointsOnActivity(String date, String activity) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COALESCE(SUM(points),0) FROM points_tx WHERE date=? AND activity=?",
+                new String[]{date, activity});
+        int r = c.moveToFirst() ? c.getInt(0) : 0; c.close(); return r;
+    }
+
+    /** All points ever earned for one activity, from the same points_tx ledger. */
+    public int totalPointsActivity(String activity) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COALESCE(SUM(points),0) FROM points_tx WHERE activity=?",
+                new String[]{activity});
+        int r = c.moveToFirst() ? c.getInt(0) : 0; c.close(); return r;
+    }
+
     public int totalLogCount(String type) {
         Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(SUM(count),0) FROM logs WHERE type=?", new String[]{type});
         int r = c.moveToFirst() ? c.getInt(0) : 0; c.close(); return r;
