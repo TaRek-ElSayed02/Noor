@@ -201,7 +201,23 @@ public class MainActivity extends Activity {
     }
     @Override protected void onDestroy() { super.onDestroy(); stopTicker(); stopCompass(); }
     @Override protected void onPause() { super.onPause(); if (ticker != null) handler.removeCallbacks(ticker); }
-    @Override protected void onResume() { super.onResume(); if (ticker != null) handler.post(ticker); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (ticker != null) handler.post(ticker);
+        // Coming back from the exact-alarm settings page: re-arm the alarms so they are exact now.
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+                boolean exact = am != null && am.canScheduleExactAlarms();
+                if (exact != lastExactGranted) {
+                    lastExactGranted = exact;
+                    PrayerScheduler.scheduleAll(this);
+                }
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    boolean lastExactGranted = true;
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     double lat() { return prefs.getFloat("lat", 30.0444f); }
     double lng() { return prefs.getFloat("lng", 31.2357f); }
@@ -4241,6 +4257,8 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 31) {
             android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
             if (am != null && !am.canScheduleExactAlarms()) {
+                notif.addView(tv("تنبيه الصلاة يحتاج إذن «المنبهات والتذكيرات الدقيقة»، وهو غير ممنوح الآن. "
+                        + "بدونه قد يتأخر التنبيه دقائق، لأن أندرويد لا يوقظ التطبيق إلا في نوافذ محددة.", 12, MUTED, false));
                 Button exactBtn = ghostBtn("السماح بالمنبهات الدقيقة لمواقيت الصلاة");
                 exactBtn.setOnClickListener(v -> {
                     try {
