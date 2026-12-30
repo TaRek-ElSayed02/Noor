@@ -1452,7 +1452,7 @@ public class MainActivity extends Activity {
             cc.setPadding(dp(12), 0, dp(12), 0);
             cc.addView(tv("متابعة القراءة", 11, MUTED, false));
             if (lastPage > 0) {
-                cc.addView(tv("صفحة " + ar(lastPage) + " من " + ar(MUSHAF_PAGES), 15, INK, true));
+                cc.addView(tv("صفحة " + ar(lastPage) + " من " + ar(currentPageCount()), 15, INK, true));
             } else {
                 cc.addView(tv("سورة " + Content.SURAHS[lastSurah - 1] + " · الآية " + ar(prefs.getInt("last_ayah", 1)), 15, INK, true));
             }
@@ -1572,6 +1572,21 @@ public class MainActivity extends Activity {
     int verseIndex(int surah, int ayah) { return surahStart[surah - 1] + (ayah - 1); }
 
     /** The verse at a global index, as {surah, ayah}. */
+    int[] verseAtSafe(int idx) {
+        if (surahStart == null) buildVerseIndex();
+        if (idx < 0) idx = 0;
+        if (idx >= totalVerses()) idx = totalVerses() - 1;
+        return verseAt(idx);
+    }
+
+    /** A verse as it reads inside a page: no basmala on verse 1, since the surah band carries it. */
+    String verseText(int k) {
+        int[] v = verseAtSafe(k);
+        String t = quran.get(v[0] - 1).get(v[1] - 1);
+        if (v[1] == 1 && v[0] != 1) t = withoutBasmala(t);
+        return t;
+    }
+
     int[] verseAt(int idx) {
         if (surahStart == null) buildVerseIndex();
         if (idx < 0) idx = 0;
@@ -1586,6 +1601,16 @@ public class MainActivity extends Activity {
 
     /** Which of the 604 Madani pages holds a verse. */
     int pageOfVerse(int surah, int ayah) {
+        loadQuran();
+        buildVerseIndex();
+        if (flowLines != null && flowPageCount() > 0) {
+            int fk = verseIndex(surah, ayah);
+            if (fk >= 0) return Math.max(1, flowPageOfVerse(fk));
+        }
+        if (versePage != null && pageTotal > 0) {
+            int k = verseIndex(surah, ayah);
+            if (k >= 0 && k < versePage.length) return Math.max(1, versePage[k]);
+        }
         buildDerivedPages();
         int idx = verseIndex(surah, ayah);
         int lo = 0, hi = MUSHAF_PAGES - 1, ans = 0;
@@ -1667,13 +1692,137 @@ public class MainActivity extends Activity {
         dynStarts = starts;
     }
 
+    // ---------- line-level pagination: a page ends at a line end, so no line is short ----------
+    /** Per page {startVerse, startOffset, endVerse, endOffset}; a verse may cross a page break. */
+    int[][] pageRanges;
+    int[] versePage;
+    int pageTotal = 0;
+    int pagWidth = -1, pagBodyH = -1;
+    float pagSp = -1f, pagGridLH = 0f;
+
+    /**
+     * Cuts the mushaf into pages at line ends, one layout pass over the whole text at the size the
+     * reader uses: every page takes as many whole lines as fit, and the verse that is running at
+     * the break carries on at the top of the next page. Falls back to the verse-based pages if
+     * anything goes wrong, so the reader always has a usable map.
+     */
+    void buildLinePagination(int contentW, int bodyH, float sp) {
+        if (contentW <= 0 || bodyH <= 0 || !(sp > 0f)) return;
+        if (pageRanges != null && pagWidth == contentW && pagBodyH == bodyH
+                && Math.abs(pagSp - sp) < 0.01f) return;
+        pagWidth = contentW;
+        pagBodyH = bodyH;
+        try {
+            loadQuran();
+            buildVerseIndex();
+            int total = totalVerses();
+            int lineH = Math.max(1, Math.round(spToPx(sp) * 1.75f));
+            int linesPerPage = Math.max(3, bodyH / lineH);
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            int[] vStart = new int[total + 1];
+            java.util.ArrayList<Integer> bannerAt = new java.util.ArrayList<>();
+            for (int k = 0; k < total; k++) {
+                int[] v = verseAtSafe(k);
+                if (v[1] == 1) { bannerAt.add(sb.length()); sb.append(surahBanner(v[0])); }
+                vStart[k] = sb.length();
+                sb.append(verseText(k));
+                int mk = sb.length();
+                sb.append("\u06dd").append(ar(v[1])).append(" ");
+                sb.setSpan(new ForegroundColorSpan(GREEN), mk, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            vStart[total] = sb.length();
+            float gridLH = bodyH / (float) linesPerPage;
+            StaticLayout l = makeLayout(sb, sp, contentW, gridLH);
+            int lines = l.getLineCount();
+            if (lines < linesPerPage) return;
+            java.util.ArrayList<int[]> pages = new java.util.ArrayList<>();
+            int start = 0;
+            while (start + linesPerPage <= lines) {
+                int cut = start + linesPerPage - 1;
+                // A surah heading never sits alone at the foot of a page: the page ends a line
+                // earlier and the heading opens the next one.
+                int cs = l.getLineStart(cut), ce = l.getLineEnd(cut);
+                for (int bi = 0; bi < bannerAt.size(); bi++) {
+                    int b = bannerAt.get(bi);
+                    if (b >= cs && b < ce) { if (cut > start + 2) cut--; break; }
+                }
+                int s0 = l.getLineStart(start);
+                int s1 = l.getLineEnd(cut);
+                int vs = 0, ve = 0;
+                int lo = 0, hi = total;
+                while (lo <= hi) {
+                    int mid = (lo + hi) / 2;
+                    if (vStart[mid] <= s0) { vs = mid; lo = mid + 1; } else hi = mid - 1;
+                }
+                lo = 0; hi = total;
+                while (lo <= hi) {
+                    int mid = (lo + hi) / 2;
+                    if (vStart[mid] <= s1) { ve = mid; lo = mid + 1; } else hi = mid - 1;
+                }
+                pages.add(new int[]{vs, s0 - vStart[vs], ve, s1 - vStart[ve]});
+                start = cut + 1;
+            }
+            if (pages.isEmpty()) return;
+            pageRanges = pages.toArray(new int[pages.size()][]);
+            pageTotal = pageRanges.length;
+            pagGridLH = gridLH;
+            pagSp = sp;
+            versePage = new int[total];
+            int pi = 0;
+            for (int k = 0; k < total; k++) {
+                while (pi < pageTotal - 1 && k > pageRanges[pi][2]) pi++;
+                versePage[k] = pi + 1;
+            }
+        } catch (Throwable t) {
+            pageRanges = null;
+            pageTotal = 0;
+            versePage = null;
+        }
+    }
+
     int pageFirstVerse(int page) {
+        if (pageRanges != null && pageTotal > 0) {
+            int p = Math.max(1, Math.min(pageTotal, page));
+            return pageRanges[p - 1][0];
+        }
         buildDerivedPages();
         int p = Math.max(1, Math.min(MUSHAF_PAGES, page));
         return dynStarts[p - 1];
     }
 
+    int pageStartOffset(int page) {
+        if (pageRanges == null || pageTotal <= 0) return 0;
+        int p = Math.max(1, Math.min(pageTotal, page));
+        return pageRanges[p - 1][1];
+    }
+
+    int pageEndOffset(int page) {
+        if (pageRanges == null || pageTotal <= 0) return 0;
+        int p = Math.max(1, Math.min(pageTotal, page));
+        return pageRanges[p - 1][3];
+    }
+
+    int currentPageCount() {
+        int f = flowPageCount();
+        if (f > 0) return f;
+        return (pageRanges != null && pageTotal > 0) ? pageTotal : MUSHAF_PAGES;
+    }
+
+    /** The first verse shown on a page of the flow. */
+    int flowPageFirstVerse(int page) {
+        if (flowPages == null || flowPages.length == 0) return pageFirstVerse(page);
+        int p = Math.max(1, Math.min(flowPages.length, page));
+        int[] r = flowPages[p - 1];
+        for (int j = r[0]; j < r[1] && j < flowLines.length; j++)
+            if (flowLineKind[j] == WORD) return flowLineVerse[j];
+        return pageFirstVerse(page);
+    }
+
     int pageEndVerse(int page) {
+        if (pageRanges != null && pageTotal > 0) {
+            int p = Math.max(1, Math.min(pageTotal, page));
+            return pageRanges[p - 1][2];
+        }
         buildDerivedPages();
         int p = Math.max(1, Math.min(MUSHAF_PAGES, page));
         return dynStarts[p];
@@ -1697,7 +1846,7 @@ public class MainActivity extends Activity {
     /** Where he stopped reading, as a real mushaf page. */
     int savedPage() {
         int p = prefs.getInt("last_page", 0);
-        if (p >= 1 && p <= MUSHAF_PAGES) return p;
+        if (p >= 1 && p <= currentPageCount()) return p;
         loadQuran();
         buildVerseIndex();
         int j = prefs.getInt("last_juz", 0);
@@ -1728,7 +1877,7 @@ public class MainActivity extends Activity {
     View mushafViewImpl(int startPage) {
         loadQuran();
         buildVerseIndex();
-        final int first = Math.max(1, Math.min(MUSHAF_PAGES, startPage));
+        final int first = Math.max(1, Math.min(currentPageCount(), startPage));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1751,7 +1900,7 @@ public class MainActivity extends Activity {
             @Override public void turn(int delta) {
                 int p = cur[0] + delta;
                 if (p < 1) { placeToast("أول المصحف"); return; }
-                if (p > MUSHAF_PAGES) { placeToast("آخر المصحف"); return; }
+                if (p > currentPageCount()) { placeToast("آخر المصحف"); return; }
                 cur[0] = p;
                 showPage(area, p, delta, juzLbl);
             }
@@ -1786,7 +1935,7 @@ public class MainActivity extends Activity {
             area.showPage(pv, page, area.fromDrag ? 0 : slide);
             area.fromDrag = false;
             prefs.edit().putInt("last_page", page).apply();
-            int[] fv = verseAt(pageFirstVerse(page));
+            int[] fv = verseAt(flowPageFirstVerse(page));
             int jz = juzOf(fv[0], fv[1]);
             int hz = hizbOf(fv[0], fv[1]);
             if (lastJuzShown != -1 && jz != lastJuzShown) placeToast("الجزء " + ar(jz));
@@ -1818,10 +1967,8 @@ public class MainActivity extends Activity {
     int mushafBasmalaH() { return dp(34); }
     int mushafFooterH() { return dp(26); }
 
-    int mushafBodyTop(int page) {
-        boolean band = pageStartsSurah(page);
-        return mushafTopRowH() + (band ? mushafBandH() + mushafBasmalaH() : 0);
-    }
+    /** The surah heading now runs in the text itself, so the body starts right under the top row. */
+    int mushafBodyTop(int page) { return mushafTopRowH(); }
 
     int mushafBodyHeight(int h, int page) {
         return Math.max(dp(60), h - mushafBodyTop(page) - mushafFooterH());
@@ -1853,6 +2000,21 @@ public class MainActivity extends Activity {
         return BASMALA;
     }
 
+    /** The surah heading as it runs in the text, with the basmala under it where the surah has one. */
+    CharSequence surahBanner(int surah) {
+        SpannableStringBuilder b = new SpannableStringBuilder();
+        int a = b.length();
+        b.append("\n\u0633\u0648\u0631\u0629 ").append(Content.SURAHS[surah - 1]).append("\n");
+        b.setSpan(new StyleSpan(Typeface.BOLD), a, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new ForegroundColorSpan(GREEN), a, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (surah != 1 && surah != 9) {
+            int c = b.length();
+            b.append(basmalaText()).append("\n");
+            b.setSpan(new ForegroundColorSpan(GREEN), c, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return b;
+    }
+
     String withoutBasmala(String text) {
         String t = text == null ? "" : text;
         String b = basmalaText();
@@ -1868,21 +2030,25 @@ public class MainActivity extends Activity {
     SpannableStringBuilder pageText(int page, ArrayList<int[]> spans) {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         int from = pageFirstVerse(page), to = pageEndVerse(page);
-        for (int k = from; k < to; k++) {
+        int fromOff = pageStartOffset(page), toOff = pageEndOffset(page);
+        for (int k = from; k <= to && k < totalVerses(); k++) {
             int[] v = verseAt(k);
-            if (v[1] == 1 && k != from) {
-                int st0 = sb.length();
-                sb.append("\n\u0633\u0648\u0631\u0629 ").append(Content.SURAHS[v[0] - 1]).append("\n");
-                sb.setSpan(new StyleSpan(Typeface.BOLD), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new ForegroundColorSpan(GREEN), st0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
+            boolean atSurahStart = v[1] == 1 && (k != from || fromOff == 0);
+            if (atSurahStart) sb.append(surahBanner(v[0]));
             String text = quran.get(v[0] - 1).get(v[1] - 1);
             if (v[1] == 1 && v[0] != 1) text = withoutBasmala(text);
+            String run = text + "\u06dd" + ar(v[1]) + " ";
+            int a0 = 0, a1 = run.length();
+            if (pageRanges != null && pageTotal > 0) {
+                if (k == from) a0 = Math.max(0, Math.min(run.length(), fromOff));
+                if (k == to) a1 = Math.max(a0, Math.min(run.length(), toOff));
+            }
+            if (a1 <= a0) continue;
             int st = sb.length();
-            sb.append(text);
-            int mk = sb.length();
-            sb.append("\u06dd").append(ar(v[1])).append(" ");
-            sb.setSpan(new ForegroundColorSpan(GREEN), mk, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            String piece = run.substring(a0, a1);
+            sb.append(piece);
+            int mk = piece.indexOf(0x06DD);
+            if (mk >= 0) sb.setSpan(new ForegroundColorSpan(GREEN), st + mk, st + piece.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             spans.add(new int[]{v[0], v[1], st});
         }
         return sb;
@@ -2001,6 +2167,174 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- the flow: one continuous run of words, wrapped into full lines ----------
+    // The whole mushaf is wrapped once at a single glyph size: every line is filled to the width,
+    // words keep their own width, and the space between them takes up the slack. Pages are then
+    // just windows of whole lines, so a verse runs over a page break instead of leaving a short
+    // line behind. Nothing here depends on the canonical 604-page map.
+    static final int WORD = 0, HEAD = 1, BASM = 2;
+
+    StringBuilder flowText = new StringBuilder();
+    java.util.ArrayList<int[]> flowWords = new java.util.ArrayList<>();   // {start, end, verse, kind}
+    java.util.ArrayList<float[]> flowWidths = new java.util.ArrayList<>(); // {width}
+    int[][] flowLines;      // per line {firstWord, lastWord+1}
+    int[] flowLineVerse;    // verse of a line's first word, -1 for a heading line
+    int[] flowLineKind;     // WORD / HEAD / BASM
+    int[][] flowPages;      // per page {firstLine, lastLine+1}
+    int[] flowLinePage;     // page (1-based) of each line
+    float flowSp = 0f, flowSpace = 0f, flowW = 0f, flowGrid = 0f;
+    int flowBodyH = 0;
+
+    TextPaint flowPaint() {
+        TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        tp.setColor(PAGE_INK);
+        tp.setTextSize(spToPx(safeSp(flowSp > 0f ? flowSp : pageSp)));
+        try { tp.setTypeface(getResources().getFont(R.font.amiri)); }
+        catch (Exception ignored) { tp.setTypeface(face(false)); }
+        return tp;
+    }
+
+    /**
+     * Wraps the whole mushaf into lines at one size, then cuts those lines into pages. Words are
+     * never stretched: a line is filled by sharing the leftover width between its spaces, and a
+     * line may squeeze its spaces by up to a fifth to avoid carrying a single word over.
+     */
+    void buildFlow(int contentW, int bodyH, float sp) {
+        if (contentW <= 0 || bodyH <= 0 || !(sp > 0f)) return;
+        if (flowLines != null && flowW == contentW && flowBodyH == bodyH
+                && Math.abs(flowSp - sp) < 0.01f) return;
+        loadQuran();
+        buildVerseIndex();
+        flowSp = sp;
+        flowW = contentW;
+        flowBodyH = bodyH;
+        flowText = new StringBuilder();
+        flowWords = new java.util.ArrayList<>();
+        flowWidths = new java.util.ArrayList<>();
+        try {
+            TextPaint tp = flowPaint();
+            float spaceW = tp.measureText(" ");
+            if (!(spaceW > 0f)) spaceW = 6f;
+            flowSpace = spaceW;
+            int total = totalVerses();
+            java.util.ArrayList<int[]> words = flowWords;
+            java.util.ArrayList<float[]> widths = flowWidths;
+            java.util.ArrayList<Integer> kinds = new java.util.ArrayList<>();
+            for (int k = 0; k < total; k++) {
+                int[] v = verseAtSafe(k);
+                if (v[1] == 1) {
+                    addFlowWord(words, widths, kinds, "سورة " + Content.SURAHS[v[0] - 1], k, HEAD, tp);
+                    if (v[0] != 1 && v[0] != 9) addFlowWord(words, widths, kinds, basmalaText(), k, BASM, tp);
+                }
+                String t = verseText(k);
+                for (String w : t.split(" ")) {
+                    if (w.length() == 0) continue;
+                    addFlowWord(words, widths, kinds, w, k, WORD, tp);
+                }
+                glueFlowWord(words, widths, "\u06dd" + ar(v[1]), tp);
+            }
+            int n = words.size();
+            int[] kind = new int[n];
+            for (int i = 0; i < n; i++) kind[i] = kinds.get(i);
+
+            // ---- wrap into lines ----
+            java.util.ArrayList<int[]> lines = new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> lv = new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> lk = new java.util.ArrayList<>();
+            int i = 0;
+            while (i < n) {
+                if (kind[i] == HEAD || kind[i] == BASM) {
+                    lines.add(new int[]{i, i + 1});
+                    lv.add(words.get(i)[2]);
+                    lk.add(kind[i]);
+                    i++;
+                    continue;
+                }
+                int first = i;
+                float sum = 0f;
+                int cnt = 0;
+                while (i < n && kind[i] == WORD) {
+                    float ww = widths.get(i)[0];
+                    float natural = sum + ww + (cnt > 0 ? flowSpace : 0f);
+                    boolean rosette = flowText.charAt(words.get(i)[0]) == 0x06DD;
+                    if (cnt > 0) {
+                        float squeezed = sum + ww + (cnt) * flowSpace * 0.82f;
+                        if (natural > contentW && squeezed > contentW) break;
+                    }
+                    sum += ww + (cnt > 0 ? flowSpace : 0f);
+                    cnt++;
+                    i++;
+                }
+                if (cnt == 0) { i++; continue; }
+                lines.add(new int[]{first, i});
+                lv.add(words.get(first)[2]);
+                lk.add(WORD);
+            }
+            int ln = lines.size();
+            if (ln < 3) return;
+            int lpp = Math.max(3, Math.round(bodyH / (spToPx(sp) * 1.85f)));
+            flowGrid = bodyH / (float) lpp;
+
+            // ---- cut lines into pages: a heading never sits alone at the foot of a page ----
+            java.util.ArrayList<int[]> pages = new java.util.ArrayList<>();
+            int a = 0;
+            int guard = 0;
+            while (a < ln && guard++ < 6000) {
+                int cut = Math.min(ln, a + lpp);
+                while (cut > a + 3 && cut <= ln && (lk.get(cut - 1) == HEAD || lk.get(cut - 1) == BASM)) cut--;
+                if (cut <= a) cut = Math.min(ln, a + lpp);
+                pages.add(new int[]{a, cut});
+                a = cut;
+            }
+            if (pages.isEmpty()) return;
+            flowLines = lines.toArray(new int[lines.size()][]);
+            flowLineVerse = new int[ln];
+            flowLineKind = new int[ln];
+            for (int j = 0; j < ln; j++) { flowLineVerse[j] = lv.get(j); flowLineKind[j] = lk.get(j); }
+            flowPages = pages.toArray(new int[pages.size()][]);
+            flowLinePage = new int[ln];
+            for (int pi = 0; pi < flowPages.length; pi++)
+                for (int j = flowPages[pi][0]; j < flowPages[pi][1]; j++) flowLinePage[j] = pi + 1;
+        } catch (Throwable t) {
+            flowLines = null;
+            flowPages = null;
+        }
+    }
+
+    /** Joins a suffix (the ayah rosette) onto the word just added, with no space between. */
+    void glueFlowWord(java.util.ArrayList<int[]> words, java.util.ArrayList<float[]> widths,
+                      String suffix, Paint tp) {
+        if (words.isEmpty()) return;
+        int[] last = words.get(words.size() - 1);
+        flowText.append(suffix);
+        last[1] = flowText.length();
+        flowText.append(' ');
+        widths.set(widths.size() - 1, new float[]{tp.measureText(flowText, last[0], last[1])});
+    }
+
+    void addFlowWord(java.util.ArrayList<int[]> words, java.util.ArrayList<float[]> widths,
+                     java.util.ArrayList<Integer> kinds, String w, int verse, int kind, Paint tp) {
+        int st = flowText.length();
+        flowText.append(w);
+        words.add(new int[]{st, flowText.length(), verse, kind});
+        widths.add(new float[]{tp.measureText(w)});
+        kinds.add(kind);
+        flowText.append(' ');
+    }
+
+    int flowPageCount() { return flowPages != null && flowPages.length > 0 ? flowPages.length : 0; }
+
+    /** The page a verse actually lands on in the flow. */
+    int flowPageOfVerse(int verse) {
+        if (flowLines == null) return 0;
+        for (int j = 0; j < flowLines.length; j++) {
+            if (flowLineKind[j] != WORD) continue;
+            if (flowLineVerse[j] <= verse && (j + 1 >= flowLines.length || flowLineVerse[j + 1] > verse))
+                return flowLinePage[j];
+        }
+        return flowPageCount();
+    }
+
     View buildMushafPage(int page) {
         try {
             return new MushafPage(page);
@@ -2035,7 +2369,7 @@ public class MainActivity extends Activity {
             super(MainActivity.this);
             this.page = page;
             setBackgroundColor(PAGE_BG);
-            band = pageStartsSurah(page);
+            band = false;
             if (band) {
                 int[] fv = verseAt(pageFirstVerse(page));
                 surahName = Content.SURAHS[fv[0] - 1];
@@ -2060,8 +2394,15 @@ public class MainActivity extends Activity {
                 text = pageText(page, spans);
                 int textW = Math.max(1, w - 2 * dp(14));
                 int bodyH = mushafBodyHeight(h, page);
-                usedSp = fitPageSp(text, textW, bodyH);
-                layout = makeLayout(text, usedSp, textW, 0f);
+                usedSp = safeSp(pageSp);
+                buildFlow(textW, bodyH, usedSp);
+                if (flowPages != null && flowPages.length > 0) {
+                    text = null;
+                    layout = null;
+                } else {
+                    text = pageText(page, spans);
+                    layout = makeLayout(text, usedSp, textW, 0f);
+                }
                 segStart = new int[spans.size()];
                 segSurah = new int[spans.size()];
                 segAyah = new int[spans.size()];
@@ -2159,6 +2500,7 @@ public class MainActivity extends Activity {
          * line is ever stretched larger than another. This is how a printed mushaf justifies.
          */
         void drawJustifiedLines(Canvas c, int w) {
+            if (flowPages != null && flowPages.length > 0) { drawFlow(c, w); return; }
             if (layout == null || text == null) return;
             float left = dp(14), right = w - dp(14);
             float contentW = right - left;
@@ -2206,6 +2548,75 @@ public class MainActivity extends Activity {
             }
         }
 
+        /**
+         * Draws this page's lines from the flow: words at one glyph size, the leftover width shared
+         * between them so every line reaches both edges, headings centred.
+         */
+        void drawFlow(Canvas c, int w) {
+            try {
+                float left = dp(14), right = w - dp(14);
+                float contentW = right - left;
+                if (contentW <= 0f) return;
+                Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+                ink.setTypeface(face(false));
+                ink.setTextSize(spToPx(safeSp(flowSp)));
+                try { ink.setTypeface(getResources().getFont(R.font.amiri)); } catch (Exception ignored) { }
+                ink.setColor(PAGE_INK);
+                ink.setTextAlign(Paint.Align.RIGHT);
+                Paint accent = new Paint(ink);
+                accent.setColor(GREEN);
+                Paint head = new Paint(ink);
+                head.setColor(GREEN);
+                head.setFakeBoldText(true);
+                head.setTextAlign(Paint.Align.CENTER);
+                int p = Math.max(1, Math.min(flowPages.length, page));
+                int[] r = flowPages[p - 1];
+                float y = mushafBodyTop(page);
+                float spaceW = Math.max(1f, ink.measureText(" "));
+                for (int j = r[0]; j < r[1] && j < flowLines.length; j++) {
+                    float baseline = y + flowGrid * 0.76f;
+                    if (flowLineKind[j] != WORD) {
+                        int wi = flowLines[j][0];
+                        int[] wd = flowWords.get(wi);
+                        Paint use = flowLineKind[j] == HEAD ? head : accent;
+                        c.drawText(flowText, wd[0], wd[1], w / 2f, baseline, use);
+                    } else {
+                        int a = flowLines[j][0], b = flowLines[j][1];
+                        float sum = 0f;
+                        for (int i = a; i < b; i++) sum += flowWidths.get(i)[0];
+                        int gaps = b - a - 1;
+                        float extra = 0f;
+                        if (gaps > 0) {
+                            extra = (contentW - sum) / gaps;
+                            float maxGap = spaceW * 3.2f;
+                            float minGap = spaceW * 0.78f;
+                            if (extra > maxGap) extra = maxGap;
+                            if (extra < minGap) extra = minGap;
+                        }
+                        float x = right;
+                        for (int i = a; i < b; i++) {
+                            int[] wd = flowWords.get(i);
+                            float ww = flowWidths.get(i)[0];
+                            int dd = -1;
+                            for (int q = wd[0]; q < wd[1]; q++)
+                                if (flowText.charAt(q) == 0x06DD) { dd = q; break; }
+                            if (dd > wd[0]) {
+                                c.drawText(flowText, wd[0], dd, x, baseline, ink);
+                                float pw = ink.measureText(flowText, wd[0], dd);
+                                c.drawText(flowText, dd, wd[1], x - pw, baseline, accent);
+                            } else if (dd == wd[0]) {
+                                c.drawText(flowText, wd[0], wd[1], x, baseline, accent);
+                            } else {
+                                c.drawText(flowText, wd[0], wd[1], x, baseline, ink);
+                            }
+                            x -= ww + extra;
+                        }
+                    }
+                    y += flowGrid;
+                }
+            } catch (Throwable ignored) { }
+        }
+
         /** The closing line is stretched to the full width so both edges end flush, like print. */
         @Override public boolean onTouchEvent(MotionEvent e) {
             gesture.onTouchEvent(e);
@@ -2214,6 +2625,25 @@ public class MainActivity extends Activity {
 
         void pickVerse(float x, float y) {
             try {
+                if (flowPages != null && flowPages.length > 0) {
+                    int p = Math.max(1, Math.min(flowPages.length, page));
+                    int[] r = flowPages[p - 1];
+                    int li = (int) ((y - mushafBodyTop(page)) / Math.max(1f, flowGrid));
+                    int j = r[0] + Math.max(0, Math.min(r[1] - r[0] - 1, li));
+                    if (j < 0 || j >= flowLines.length) return;
+                    int a = flowLines[j][0], b = flowLines[j][1];
+                    int verse = flowLineVerse[j];
+                    if (flowLineKind[j] != WORD) {
+                        if (verse >= 0) { int[] vv = verseAtSafe(verse); verseMenu(vv[0], vv[1]); }
+                        return;
+                    }
+                    for (int i = a; i < b; i++) {
+                        int[] wd = flowWords.get(i);
+                        if (x <= dp(14) + 0f) break;
+                    }
+                    if (verse >= 0) { int[] vv = verseAtSafe(verse); verseMenu(vv[0], vv[1]); }
+                    return;
+                }
                 if (layout == null || segStart.length == 0) return;
                 if (segSurah.length != segStart.length || segAyah.length != segStart.length) return;
                 int ly = (int) (y - mushafBodyTop(page));
@@ -2283,7 +2713,7 @@ public class MainActivity extends Activity {
             incoming = null;
             pendingDir = dx > 0 ? 1 : -1;   // forward = swipe right
             int ni = page + pendingDir;
-            if (builder != null && ni >= 1 && ni <= MUSHAF_PAGES) {
+            if (builder != null && ni >= 1 && ni <= currentPageCount()) {
                 View pv = builder.build(ni);
                 incoming = pv;
                 addView(incoming, new FrameLayout.LayoutParams(-1, -1));
