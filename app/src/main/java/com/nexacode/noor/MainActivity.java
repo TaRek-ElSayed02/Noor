@@ -1649,7 +1649,8 @@ public class MainActivity extends Activity {
                 if (e1 == null || e2 == null) return false;
                 float dx = e2.getX() - e1.getX();
                 if (Math.abs(dx) < dp(60) || Math.abs(dx) < Math.abs(e2.getY() - e1.getY())) return false;
-                if (dx < 0) go.run(); else back.run();
+                // Same convention as the mushaf: a rightward swipe goes forward.
+                if (dx > 0) go.run(); else back.run();
                 return true;
             }
         });
@@ -4021,7 +4022,8 @@ public class MainActivity extends Activity {
                 if (e1 == null || e2 == null) return false;
                 float dx = e2.getX() - e1.getX();
                 if (Math.abs(dx) < dp(60) || Math.abs(dx) < Math.abs(e2.getY() - e1.getY())) return false;
-                if (dx < 0) go.run(); else back.run();
+                // Same convention as the mushaf: a rightward swipe goes forward.
+                if (dx > 0) go.run(); else back.run();
                 return true;
             }
         });
