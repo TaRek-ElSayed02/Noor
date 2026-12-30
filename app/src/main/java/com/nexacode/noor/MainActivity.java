@@ -1188,6 +1188,16 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /** The first verse of a surah block, with its ayah mark, so a list card never cuts mid-verse. */
+    String firstVerse(String block) {
+        if (block == null) return "";
+        int m = block.indexOf('\u06DD');
+        if (m < 0) return block;
+        int e = m + 1;
+        while (e < block.length() && !Character.isWhitespace(block.charAt(e))) e++;
+        return block.substring(0, e);
+    }
+
     Content.Section customSection() {
         java.util.List<Content.Dhikr> mine = customAdhkar();
         return new Content.Section("أذكاري", mine.toArray(new Content.Dhikr[0]));
@@ -1213,8 +1223,17 @@ public class MainActivity extends Activity {
             final int idx = i;
             Content.Dhikr d = items.get(i);
             LinearLayout c = card();
-            String shortText = d.text.length() > 120 ? d.text.substring(0, 120).trim() + "…" : d.text;
-            c.addView(tv(shortText, 16, INK, false));
+            String shortText;
+            if (d.ref.startsWith("سورة ")) {
+                // A surah card: its name, then its first verse in full — the rest opens on its page.
+                c.addView(tv(d.ref, 17, GREEN2, true));
+                TextView nm = tv(firstVerse(d.text), 15, INK, false);
+                nm.setPadding(0, dp(6), 0, 0);
+                c.addView(nm);
+            } else {
+                shortText = d.text.length() > 120 ? d.text.substring(0, 120).trim() + "…" : d.text;
+                c.addView(tv(shortText, 16, INK, false));
+            }
             TextView state = tv("", 13, GREEN2, true);
             state.setPadding(0, dp(6), 0, 0);
             Runnable refresh = () -> state.setText(rem[idx] > 0
@@ -1289,20 +1308,34 @@ public class MainActivity extends Activity {
             r.setPadding(0, dp(4), 0, 0);
             c.addView(r);
         }
-        final TextView big = tv("", 64, GREEN2, true);
-        big.setGravity(Gravity.CENTER);
-        big.setPadding(0, dp(20), 0, dp(2));
-        final TextView hint = tv("", 13, MUTED, false);
-        hint.setGravity(Gravity.CENTER);
-        c.addView(big);
-        c.addView(hint);
         body.addView(c);
+
+        // The counter sits in the middle of what is left of the screen, so the page reads as one
+        // designed page and the whole of it is a tap target.
+        LinearLayout counterCard = card();
+        counterCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        final TextView big = tv("", 84, GREEN2, true);
+        big.setGravity(Gravity.CENTER);
+        LinearLayout ring = new LinearLayout(this);
+        ring.setOrientation(LinearLayout.VERTICAL);
+        ring.setGravity(Gravity.CENTER);
+        ring.setBackground(rounded(SOFT, 400));
+        ring.addView(big, new LinearLayout.LayoutParams(dp(150), dp(150)));
+        counterCard.addView(ring);
+        final TextView hint = tv("", 14, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(18), 0, 0);
+        counterCard.addView(hint);
+        counterCard.setOnClickListener(null);
+        counterCard.setGravity(Gravity.CENTER);
+        // The counter panel takes whatever height is left, so the page reads as one designed page
+        // and every part of it is a tap target.
+        body.addView(counterCard, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         final Runnable refresh = () -> {
             int left = rem[Math.max(0, Math.min(rem.length - 1, idx))];
             big.setText(left > 0 ? ar(left) : "✓");
-            hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط للعدّ" : "تم بحمد الله");
-            c.setAlpha(left > 0 ? 1f : 0.72f);
+            hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط في أي مكان للعدّ" : "تم بحمد الله");
         };
         refresh.run();
 
