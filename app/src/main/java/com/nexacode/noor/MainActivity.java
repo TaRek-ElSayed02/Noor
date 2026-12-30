@@ -128,6 +128,7 @@ public class MainActivity extends Activity {
         root.addView(nav, new LinearLayout.LayoutParams(-1, dp(62)));
         buildNav();
         setContentView(root);
+        try { migrateExtraDhikr(); } catch (Throwable ignored) { }
         showTab(0);
         PrayerScheduler.scheduleAll(this);
         checkAchievements(false);
@@ -1178,6 +1179,28 @@ public class MainActivity extends Activity {
     final java.util.Map<String, TextView> naflMetaViews = new java.util.HashMap<>();
     final TextView[] extraDhikrVals = new TextView[Content.EXTRA_DHIKR.length];
 
+    /** The أذكار إضافية item a compact row counts. */
+    Content.Dhikr extraDhikrItem(int i) {
+        Content.Section sec = sectionByTitle("أذكار إضافية");
+        int k = (i >= 0 && i < Content.EXTRA_DHIKR_SECTION.length) ? Content.EXTRA_DHIKR_SECTION[i] : 0;
+        k = Math.max(0, Math.min(sec.items.length - 1, k));
+        return sec.items[k];
+    }
+
+    /** Carries today's old per-name counts onto the shared key, once, so nothing is lost or doubled. */
+    void migrateExtraDhikr() {
+        String today = Db.today();
+        for (int i = 0; i < Content.EXTRA_DHIKR.length; i++) {
+            String oldK = Content.EXTRA_DHIKR[i];
+            String newK = extraDhikrItem(i).text;
+            int oldV = db.getLog(today, "dhikr", oldK);
+            if (oldV <= 0) continue;
+            int newV = db.getLog(today, "dhikr", newK);
+            if (newV < oldV) db.setLog(today, "dhikr", newK, oldV);
+            db.deleteLog(today, "dhikr", oldK);
+        }
+    }
+
     /** Repaints the extra-dhikr rows' numbers in place, nothing else. */
     void updateExtraDhikr() {
         String today = Db.today();
@@ -1185,7 +1208,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < Content.EXTRA_DHIKR.length && i < extraDhikrVals.length; i++) {
             TextView v = extraDhikrVals[i];
             if (v == null) continue;
-            int c = db.getLog(today, "dhikr", Content.EXTRA_DHIKR[i]);
+            int c = db.getLog(today, "dhikr", extraDhikrItem(i).text);
             v.setText(c + " / " + goal + (c >= goal ? " ✓" : ""));
             v.setTextColor(c >= goal ? GREEN : MUTED);
         }
@@ -1245,11 +1268,12 @@ public class MainActivity extends Activity {
     }
     void addDhikr(int idx, int by) {
         String today = Db.today();
-        int count = db.getLog(today, "dhikr", Content.EXTRA_DHIKR[idx]) + by;
-        db.setLog(today, "dhikr", Content.EXTRA_DHIKR[idx], count);
+        String key = extraDhikrItem(idx).text;
+        int count = db.getLog(today, "dhikr", key) + by;
+        db.setLog(today, "dhikr", key, count);
         vibrate(15);
         if (count >= prefs.getInt("dhikr_goal", 100)) {
-            if (db.award(today, "dhikr_goal", Content.EXTRA_DHIKR[idx], pts("dhikr", 5)))
+            if (db.award(today, "dhikr_goal", key, pts("dhikr", 5)))
                 afterWorship("أتممت هدف " + Content.EXTRA_DHIKR[idx] + " ✓ +" + pts("dhikr", 5));
         }
         checkAchievements(true);
@@ -1443,6 +1467,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < stored.length; i++) stored[i] = items.get(i).count;
             adhkarProgress.put(section.title, stored);
         }
+        final boolean dbBacked = section.title.equals("أذكار إضافية");
         final int[][] remBox = new int[][]{stored};
         final int[] rem = remBox[0];
         final int[] pos = new int[]{Math.max(0, Math.min(items.size() - 1,
@@ -1517,6 +1542,14 @@ public class MainActivity extends Activity {
         final Runnable show = () -> {
             int i = Math.max(0, Math.min(items.size() - 1, pos[0]));
             Content.Dhikr d = items.get(i);
+            if (dbBacked) {
+                // Same log the compact rows write: one istighfar is one number everywhere.
+                String t0 = Db.today();
+                for (int q = 0; q < items.size(); q++)
+                    remBox[0][q] = Math.max(0, items.get(q).count - db.getLog(t0, "dhikr", items.get(q).text));
+                i = Math.max(0, Math.min(items.size() - 1, pos[0]));
+                d = items.get(i);
+            }
             dtext.setText(d.text);
             String note = !d.virtue.isEmpty() ? d.virtue : d.ref;
             dnote.setText(note);
@@ -1541,6 +1574,21 @@ public class MainActivity extends Activity {
         };
         final Runnable tap = () -> {
             int i = Math.max(0, Math.min(items.size() - 1, pos[0]));
+            if (dbBacked) {
+                Content.Dhikr d0 = items.get(i);
+                String t0 = Db.today();
+                int logged = db.getLog(t0, "dhikr", d0.text);
+                if (logged >= d0.count) return;
+                db.setLog(t0, "dhikr", d0.text, logged + 1);
+                if (logged + 1 >= d0.count) {
+                    db.award(t0, "dhikr_goal", d0.text, pts("dhikr", 5));
+                    vibrate(80);
+                } else vibrate(15);
+                show.run();
+                updateExtraDhikr();
+                if (logged + 1 >= d0.count) handler.postDelayed(go, 650);
+                return;
+            }
             if (rem[i] > 0) {
                 rem[i]--;
                 vibrate(rem[i] == 0 ? 80 : 15);
@@ -1560,6 +1608,14 @@ public class MainActivity extends Activity {
             showTab(1);
         });
         reset.setOnClickListener(v -> {
+            if (dbBacked) {
+                String t0 = Db.today();
+                for (Content.Dhikr d0 : items) {
+                    db.deleteLog(t0, "dhikr", d0.text);
+                    db.revoke(t0, "dhikr_goal", d0.text);
+                }
+                updateExtraDhikr();
+            }
             int[] r0 = remBox[0];
             for (int i = 0; i < r0.length; i++) r0[i] = items.get(i).count;
             pos[0] = 0;
