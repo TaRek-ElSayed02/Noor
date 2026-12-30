@@ -1970,25 +1970,29 @@ public class MainActivity extends Activity {
      * The size one page uses: the size at which its own text makes exactly the fifteen lines of
      * the grid, so every page is full. Only the size moves, and only as far as the text needs.
      */
-    float fitPageSp(CharSequence text, int textW, float lineH) {
+    /**
+     * The size one page uses: the size at which that page's own text fills the full height of the
+     * page with whole lines. Every line on the page shares that one size; the number of lines
+     * follows from the viewport, which is how a printed mushaf and mainstream Quran apps work.
+     */
+    float fitPageSp(CharSequence text, int textW, int bodyH) {
         try {
             float base = safeSp(pageSp);
-            if (textW <= 0 || !(lineH > 0f) || Float.isNaN(lineH)) return base;
-            StaticLayout l0 = makeLayout(text, base, textW, lineH);
-            int lines0 = Math.max(1, l0.getLineCount());
-            float sp = base * GRID_LINES / lines0;
-            if (!(sp > 0f) || Float.isNaN(sp) || Float.isInfinite(sp)) return base;
-            sp = Math.max(base * 0.55f, Math.min(base * 1.90f, sp));
-            sp = safeSp(sp);
-            for (int i = 0; i < 10; i++) {
-                StaticLayout l = makeLayout(text, sp, textW, lineH);
-                int n = l.getLineCount();
-                if (n == GRID_LINES && layoutLineHeight(l, sp) <= lineH + 0.5f) break;
-                float factor = n > 0 ? (GRID_LINES / (float) n) : 1f;
-                if (factor > 1.25f) factor = 1.25f;
-                if (factor < 0.80f) factor = 0.80f;
-                float next = sp * factor;
-                next = Math.max(base * 0.55f, Math.min(base * 1.90f, next));
+            if (textW <= 0 || bodyH <= 0) return base;
+            float sp = base;
+            float lo = base * 0.55f, hi = base * 2.0f;
+            for (int i = 0; i < 12; i++) {
+                StaticLayout l = makeLayout(text, sp, textW, 0f);
+                float h = l.getHeight();
+                if (!(h > 0f) || Float.isNaN(h)) break;
+                float diff = bodyH - h;
+                if (Math.abs(diff) <= bodyH * 0.015f) break;
+                // Lines and line height both scale with the size, so the height scales with sp^2.
+                float f = (float) Math.sqrt((double) bodyH / h);
+                if (f > 1.15f) f = 1.15f;
+                if (f < 0.87f) f = 0.87f;
+                float next = Math.max(lo, Math.min(hi, sp * f));
+                if (Math.abs(next - sp) < 0.05f) break;
                 sp = safeSp(next);
             }
             return safeSp(sp);
@@ -2055,9 +2059,9 @@ public class MainActivity extends Activity {
                 ArrayList<int[]> spans = new ArrayList<>();
                 text = pageText(page, spans);
                 int textW = Math.max(1, w - 2 * dp(14));
-                float lineH = gridLineH(h, page);
-                usedSp = fitPageSp(text, textW, lineH);
-                layout = makeLayout(text, usedSp, textW, lineH);
+                int bodyH = mushafBodyHeight(h, page);
+                usedSp = fitPageSp(text, textW, bodyH);
+                layout = makeLayout(text, usedSp, textW, 0f);
                 segStart = new int[spans.size()];
                 segSurah = new int[spans.size()];
                 segAyah = new int[spans.size()];
