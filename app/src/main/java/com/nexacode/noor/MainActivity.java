@@ -3971,17 +3971,26 @@ public class MainActivity extends Activity {
         body.addView(prog);
 
         LinearLayout big = card();
-        big.setGravity(Gravity.CENTER_HORIZONTAL);
-        big.setPadding(dp(18), dp(26), dp(18), dp(26));
+        big.setGravity(Gravity.CENTER);
+        big.setPadding(dp(18), dp(18), dp(18), dp(18));
         big.setBackground(gradient(SOFT, CARD, 18));
+        // Fixed height, so a short meaning never pulls the buttons up and a long one never pushes
+        // them down: the card is the same size on every name and the content sits centred in it.
+        LinearLayout.LayoutParams bigLp = new LinearLayout.LayoutParams(-1, dp(330));
+        bigLp.setMargins(dp(16), dp(6), dp(16), dp(6));
+        big.setLayoutParams(bigLp);
         final TextView num = tv("", 13, MUTED, false);
         num.setGravity(Gravity.CENTER);
         final TextView name = tv("", 44, GREEN, true);
         name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(10), 0, dp(10));
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         final TextView meaning = tv("", 17, INK, false);
         meaning.setGravity(Gravity.CENTER);
         meaning.setPadding(dp(6), 0, dp(6), dp(12));
+        meaning.setMaxLines(4);
+        meaning.setEllipsize(android.text.TextUtils.TruncateAt.END);
         final TextView hint = tv("اضغط للاسم التالي · اسحب للتنقل", 12, MUTED, false);
         hint.setGravity(Gravity.CENTER);
         big.addView(num);
