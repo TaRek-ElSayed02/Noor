@@ -1177,6 +1177,9 @@ public class MainActivity extends Activity {
     /** Repaints the nafl rows' rakah counts, nothing else. */
     void updateNawafil() {
         String today = Db.today();
+        if (naflTotal != null)
+            naflTotal.setText("مجموع اليوم: " + db.sumLogs(today, "nafl") + " ركعة  •  الإجمالي التاريخي: "
+                    + db.totalLogCount("nafl") + " ركعة");
         for (java.util.Map.Entry<String, TextView> e : naflMetaViews.entrySet()) {
             int rakahs = db.getLog(today, "nafl", e.getKey());
             e.getValue().setText(rakahs > 0
@@ -1240,34 +1243,15 @@ public class MainActivity extends Activity {
         LinearLayout body = column(); page.addView(body);
         String today = Db.today();
         LinearLayout head = card();
-        head.addView(tv("مجموع اليوم: " + db.sumLogs(today, "nafl") + " ركعة  •  الإجمالي التاريخي: " + db.totalLogCount("nafl") + " ركعة", 15, GREEN2, true));
+        naflTotal = tv("مجموع اليوم: " + db.sumLogs(today, "nafl") + " ركعة  •  الإجمالي التاريخي: " + db.totalLogCount("nafl") + " ركعة", 15, GREEN2, true);
+        head.addView(naflTotal);
         head.addView(tv("النقاط تحفيزية فقط وليست تقييماً شرعياً، وأحكام النوافل وعدد ركعاتها تختلف بحسب النوع والمذهب.", 11, MUTED, false));
         body.addView(head);
 
         List<String> all = new ArrayList<>();
         for (String n : Content.NAWAFIL) all.add(n);
         all.addAll(db.customNawafil());
-        for (String name : all) {
-            int rakahs = db.getLog(today, "nafl", name);
-            LinearLayout c = card();
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout texts = new LinearLayout(this);
-            texts.setOrientation(LinearLayout.VERTICAL);
-            texts.addView(tv(name, 16, INK, true));
-            TextView naflMeta = tv(rakahs > 0 ? rakahs + " ركعة • +" + (rakahs * pts("nafl_rakah", 2)) + " نقطة" : "لم تُسجل اليوم", 12, MUTED, false);
-            texts.addView(naflMeta);
-            naflMetaViews.put(name, naflMeta);
-            row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
-            Button minus = ghostBtn("−2");
-            minus.setOnClickListener(v -> { setNafl(name, Math.max(0, rakahs - 2)); refresh(); });
-            Button plus = primaryBtn("+2 ركعة");
-            plus.setOnClickListener(v -> { setNafl(name, rakahs + 2); refresh(); });
-            row.addView(minus); row.addView(plus);
-            c.addView(row);
-            body.addView(c);
-        }
+        for (String name : all) body.addView(naflRow(name, today));
 
         LinearLayout add = card();
         add.addView(tv("إضافة نافلة مخصصة", 15, GREEN2, true));
@@ -1279,14 +1263,49 @@ public class MainActivity extends Activity {
         addBtn.setOnClickListener(v -> {
             String name = input.getText().toString().trim();
             if (name.isEmpty()) { toast("اكتب اسم النافلة"); return; }
+            if (all.contains(name)) { toast("النافلة موجودة بالفعل"); return; }
             db.addCustomNafl(name);
-            toast("أُضيفت ✓"); refresh();
+            input.setText("");
+            // Insert the one new row in place, right above the add card: no rebuild.
+            body.addView(naflRow(name, today), Math.max(0, body.indexOfChild(add)));
+            toast("أُضيفت ✓");
         });
         add.addView(addBtn);
         body.addView(add);
         liveUpdate = this::updateNawafil;
         return scroll(page);
     }
+    TextView naflTotal;
+
+    /** One nafl row; its buttons read the live count from the database, never a stale capture. */
+    View naflRow(final String name, final String today) {
+        int rakahs = db.getLog(today, "nafl", name);
+        LinearLayout c = card();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(tv(name, 16, INK, true));
+        TextView naflMeta = tv(rakahs > 0 ? rakahs + " ركعة • +" + (rakahs * pts("nafl_rakah", 2)) + " نقطة" : "لم تُسجل اليوم", 12, MUTED, false);
+        texts.addView(naflMeta);
+        naflMetaViews.put(name, naflMeta);
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+        Button minus = ghostBtn("−2");
+        minus.setOnClickListener(v -> {
+            setNafl(name, Math.max(0, db.getLog(Db.today(), "nafl", name) - 2));
+            updateNawafil();
+        });
+        Button plus = primaryBtn("+2 ركعة");
+        plus.setOnClickListener(v -> {
+            setNafl(name, db.getLog(Db.today(), "nafl", name) + 2);
+            updateNawafil();
+        });
+        row.addView(minus); row.addView(plus);
+        c.addView(row);
+        return c;
+    }
+
     void setNafl(String name, int rakahs) {
         String today = Db.today();
         if (rakahs <= 0) db.deleteLog(today, "nafl", name);
