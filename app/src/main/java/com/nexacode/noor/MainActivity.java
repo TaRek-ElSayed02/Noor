@@ -323,7 +323,8 @@ public class MainActivity extends Activity {
             case 2: currentScreen = this::statsView; break;
             case 3: currentScreen = this::nawafilView; break;
             case 4:
-                currentScreen = () -> mushafView(savedPage());
+                // The tab opens the index so he picks the surah; the reader is one tap further in.
+                currentScreen = this::quranHomeView;
                 break;
             default: currentScreen = this::moreView; break;
         }
