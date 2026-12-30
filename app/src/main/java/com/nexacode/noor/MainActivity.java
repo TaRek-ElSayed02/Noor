@@ -253,10 +253,9 @@ public class MainActivity extends Activity {
         } else if (keep == 0 && !key.equals("")) {
             // same page, top of the page: nothing to restore
         }
-        if (key.length() == 0 || !key.equals(prevKey)) {
-            v.setAlpha(0f); v.setTranslationY(dp(10));
-            v.animate().alpha(1f).translationY(0f).setDuration(160).start();
-        }
+        // No fade, no slide: a page either is already there or is swapped in fully drawn.
+        v.setAlpha(1f);
+        v.setTranslationY(0f);
         prevKey = key;
         if (pendingTicker != null) {
             ticker = pendingTicker;
@@ -1203,86 +1202,135 @@ public class MainActivity extends Activity {
         return new Content.Section("أذكاري", mine.toArray(new Content.Dhikr[0]));
     }
 
-    /** The list of one section: every dhikr is a card that opens its own page. */
-    View adhkarDetailView(Content.Section section, String confirmKey) {
+    /**
+     * One dhikr at a time: the whole screen is the tap target, the count sits in the middle, and a
+     * completed dhikr shows a check and hands over to the next by itself. Swiping right or left
+     * moves to the next or the previous dhikr at any moment.
+     */
+    View adhkarDetailView(final Content.Section section, final String confirmKey) {
         final java.util.List<Content.Dhikr> items = sectionItems(section);
-        LinearLayout page = pageWithHeader(section.title, "اضغط على الذكر لفتحه والعدّ");
-        LinearLayout body = column(); page.addView(body);
-
-        int[] remaining = adhkarProgress.get(section.title);
-        if (remaining == null || remaining.length != items.size()) {
-            remaining = new int[items.size()];
-            for (int i = 0; i < remaining.length; i++) remaining[i] = items.get(i).count;
-            adhkarProgress.put(section.title, remaining);
+        LinearLayout page = pageWithHeader(section.title, null);
+        if (items.isEmpty()) {
+            page.addView(tv("لا أذكار في هذا القسم بعد.", 15, MUTED, false));
+            return scroll(page);
         }
-        final int[] rem = remaining;
-        final String sectionTitle = section.title;
-        final boolean mine = section.title.equals("أذكاري");
+        int[] stored = adhkarProgress.get(section.title);
+        if (stored == null || stored.length != items.size()) {
+            stored = new int[items.size()];
+            for (int i = 0; i < stored.length; i++) stored[i] = items.get(i).count;
+            adhkarProgress.put(section.title, stored);
+        }
+        final int[] rem = stored;
+        final int[] pos = new int[]{Math.max(0, Math.min(items.size() - 1,
+                prefs.getInt("adhkar_pos_" + section.title, 0)))};
 
-        for (int i = 0; i < items.size(); i++) {
-            final int idx = i;
+        page.addView(adhkarStatsCard());
+
+        final TextView posLbl = tv("", 12, MUTED, false);
+        posLbl.setGravity(Gravity.CENTER);
+        posLbl.setPadding(0, dp(6), 0, 0);
+        page.addView(posLbl);
+
+        LinearLayout card = card();
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        final TextView dtext = tv("", 19, INK, false);
+        card.addView(dtext);
+        final TextView dnote = tv("", 12, MUTED, false);
+        dnote.setPadding(0, dp(8), 0, 0);
+        card.addView(dnote);
+        final TextView dnum = tv("", 84, GREEN2, true);
+        dnum.setGravity(Gravity.CENTER);
+        LinearLayout ring = new LinearLayout(this);
+        ring.setOrientation(LinearLayout.VERTICAL);
+        ring.setGravity(Gravity.CENTER);
+        ring.setBackground(rounded(SOFT, 400));
+        LinearLayout.LayoutParams ringLp = new LinearLayout.LayoutParams(dp(150), dp(150));
+        ringLp.topMargin = dp(18);
+        ring.addView(dnum, new LinearLayout.LayoutParams(-1, -1));
+        card.addView(ring, ringLp);
+        final TextView hint = tv("", 13, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(14), 0, 0);
+        card.addView(hint);
+        page.addView(card);
+
+        final LinearLayout footWrap = card();
+        final Button confirm = primaryBtn("أتممت الأذكار ✓ احسب النقاط");
+        final Button reset = ghostBtn("تصفير هذا القسم");
+        final Button addMore = ghostBtn("➕ أضف ذكراً آخر");
+        footWrap.addView(confirm);
+        footWrap.addView(reset);
+        if (section.title.equals("أذكاري")) footWrap.addView(addMore);
+        page.addView(footWrap);
+
+        final Runnable show = () -> {
+            int i = Math.max(0, Math.min(items.size() - 1, pos[0]));
             Content.Dhikr d = items.get(i);
-            LinearLayout c = card();
-            String shortText;
-            if (d.ref.startsWith("سورة ")) {
-                // A surah card: its name, then its first verse in full — the rest opens on its page.
-                c.addView(tv(d.ref, 17, GREEN2, true));
-                TextView nm = tv(firstVerse(d.text), 15, INK, false);
-                nm.setPadding(0, dp(6), 0, 0);
-                c.addView(nm);
-            } else {
-                shortText = d.text.length() > 120 ? d.text.substring(0, 120).trim() + "…" : d.text;
-                c.addView(tv(shortText, 16, INK, false));
-            }
-            TextView state = tv("", 13, GREEN2, true);
-            state.setPadding(0, dp(6), 0, 0);
-            Runnable refresh = () -> state.setText(rem[idx] > 0
-                    ? "المتبقي: " + ar(rem[idx]) + " من " + ar(d.count)
-                    : "✓ تم بحمد الله");
-            refresh.run();
-            c.addView(state);
-            c.setOnClickListener(v -> open(() -> dhikrDetailView(sectionTitle, items, rem, idx, confirmKey),
-                    "dhikr:" + sectionTitle + ":" + idx));
-            if (mine) {
-                c.setOnLongClickListener(v -> {
-                    new AlertDialog.Builder(this)
-                            .setTitle("حذف الذكر؟")
-                            .setPositiveButton("حذف", (dd, w) -> {
-                                removeCustomDhikr(d.text);
-                                replaceScreen(() -> adhkarDetailView(customSection(), null), "adhkar:أذكاري");
-                            })
-                            .setNegativeButton("إلغاء", null)
-                            .show();
-                    return true;
-                });
-            }
-            body.addView(c);
-        }
+            dtext.setText(d.text);
+            String note = !d.virtue.isEmpty() ? d.virtue : d.ref;
+            dnote.setText(note);
+            dnote.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
+            int left = rem[i];
+            dnum.setText(left > 0 ? ar(left) : "✓");
+            hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط في أي مكان للعدّ" : "تم بحمد الله");
+            posLbl.setText("الذكر " + ar(i + 1) + " من " + ar(items.size()));
+            boolean last = i >= items.size() - 1;
+            confirm.setVisibility(confirmKey != null && last && left == 0 ? View.VISIBLE : View.GONE);
+            prefs.edit().putInt("adhkar_pos_" + section.title, i).apply();
+        };
+        show.run();
 
-        if (confirmKey != null) {
-            Button confirm = primaryBtn("أتممت الأذكار ✓ احسب النقاط");
-            confirm.setOnClickListener(v -> {
-                String today = Db.today();
-                db.setLog(today, "adhkar", confirmKey, 1);
-                db.award(today, "adhkar", confirmKey, pts("adhkar", 10));
-                afterWorship("تقبل الله ✓ +" + pts("adhkar", 10) + " نقاط");
-                showTab(1);
-            });
-            LinearLayout wrap = card(); wrap.addView(confirm); body.addView(wrap);
-        }
-        Button reset = ghostBtn("تصفير هذا القسم");
+        final Runnable go = () -> {
+            if (pos[0] < items.size() - 1) { pos[0]++; show.run(); }
+        };
+        final Runnable back = () -> {
+            if (pos[0] > 0) { pos[0]--; show.run(); }
+        };
+        final Runnable tap = () -> {
+            int i = Math.max(0, Math.min(items.size() - 1, pos[0]));
+            if (rem[i] > 0) {
+                rem[i]--;
+                vibrate(rem[i] == 0 ? 80 : 15);
+                show.run();
+                if (rem[i] == 0) handler.postDelayed(go, 650);
+            }
+        };
+        View.OnClickListener click = v -> tap.run();
+        card.setOnClickListener(click);
+        page.setOnClickListener(click);
+        page.setClickable(true);
+        ring.setOnClickListener(click);
+
+        confirm.setOnClickListener(v -> {
+            String today = Db.today();
+            db.setLog(today, "adhkar", confirmKey, 1);
+            db.award(today, "adhkar", confirmKey, pts("adhkar", 10));
+            afterWorship("تقبل الله ✓ +" + pts("adhkar", 10) + " نقاط");
+            showTab(1);
+        });
         reset.setOnClickListener(v -> {
             for (int i = 0; i < rem.length; i++) rem[i] = items.get(i).count;
-            replaceScreen(() -> adhkarDetailView(section, confirmKey), "adhkar:" + section.title);
+            pos[0] = 0;
+            show.run();
         });
-        LinearLayout resetWrap = card(); resetWrap.addView(reset); body.addView(resetWrap);
-        if (mine) {
-            Button addMore = ghostBtn("➕ أضف ذكراً آخر");
+        if (section.title.equals("أذكاري")) {
             addMore.setOnClickListener(v -> askCustomDhikr(() ->
                     replaceScreen(() -> adhkarDetailView(customSection(), null), "adhkar:أذكاري")));
-            LinearLayout wrap2 = card(); wrap2.addView(addMore); body.addView(wrap2);
         }
-        return scroll(page);
+
+        ScrollView sv = scroll(page);
+        final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onSingleTapUp(MotionEvent e) { tap.run(); return true; }
+            @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX();
+                if (Math.abs(dx) < dp(60) || Math.abs(dx) < Math.abs(e2.getY() - e1.getY())) return false;
+                if (dx < 0) go.run(); else back.run();
+                return true;
+            }
+        });
+        sv.setOnTouchListener((v, e) -> { gd.onTouchEvent(e); return false; });
+        return sv;
     }
 
     /**
