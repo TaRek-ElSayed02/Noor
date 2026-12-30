@@ -100,6 +100,20 @@ public class Db extends SQLiteOpenHelper {
         Cursor c = getReadableDatabase().rawQuery("SELECT COALESCE(SUM(points),0) FROM points_tx", null);
         int r = c.moveToFirst() ? c.getInt(0) : 0; c.close(); return r;
     }
+    /** How many log rows of a type landed between two day keys (inclusive). */
+    public int countLogsBetween(String type, String from, String to) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COUNT(*) FROM logs WHERE type=? AND date>=? AND date<=?", new String[]{type, from, to});
+        int r = c.moveToFirst() ? c.getInt(0) : 0; c.close(); return r;
+    }
+
+    /** The sum of the counts of a type between two day keys (inclusive). */
+    public int sumLogsBetween(String type, String from, String to) {
+        Cursor c = getReadableDatabase().rawQuery(
+                "SELECT COALESCE(SUM(count),0) FROM logs WHERE type=? AND date>=? AND date<=?", new String[]{type, from, to});
+        int r = c.moveToFirst() ? c.getInt(0) : 0; c.close(); return r;
+    }
+
     /** Points earned today for one activity, from the same points_tx ledger. */
     public int pointsOnActivity(String date, String activity) {
         Cursor c = getReadableDatabase().rawQuery(

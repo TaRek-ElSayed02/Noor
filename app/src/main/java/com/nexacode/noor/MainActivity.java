@@ -81,11 +81,12 @@ import java.util.Map;
 public class MainActivity extends Activity {
     int GREEN, GREEN2, GOLD, BG, CARD, INK, MUTED, HAIR, SOFT, TRACK;
     Typeface FACE, AMIRI;
-    LinearLayout[] navItems = new LinearLayout[5];
-    ImageView[] navIcons = new ImageView[5];
-    TextView[] navLabels = new TextView[5];
-    static final String[] TAB_LABELS = {"الرئيسية", "عباداتي", "نوافلي", "القرآن", "المزيد"};
-    static final int[] TAB_ICONS = {R.drawable.ic_nav_home, R.drawable.ic_nav_check, R.drawable.ic_nav_moon, R.drawable.ic_nav_book, R.drawable.ic_nav_more};
+    LinearLayout[] navItems = new LinearLayout[6];
+    ImageView[] navIcons = new ImageView[6];
+    TextView[] navLabels = new TextView[6];
+    static final String[] TAB_LABELS = {"الرئيسية", "عباداتي", "إحصاءات", "نوافلي", "القرآن", "المزيد"};
+    static final int[] TAB_ICONS = {R.drawable.ic_nav_home, R.drawable.ic_nav_check, R.drawable.ic_nav_stats,
+            R.drawable.ic_nav_moon, R.drawable.ic_nav_book, R.drawable.ic_nav_more};
     SharedPreferences prefs;
     Db db;
     FrameLayout content;
@@ -157,7 +158,7 @@ public class MainActivity extends Activity {
 
     void buildNav() {
         nav.removeAllViews();
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < navItems.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
@@ -319,8 +320,9 @@ public class MainActivity extends Activity {
         switch (idx) {
             case 0: currentScreen = this::homeView; break;
             case 1: currentScreen = this::trackerView; break;
-            case 2: currentScreen = this::nawafilView; break;
-            case 3:
+            case 2: currentScreen = this::statsView; break;
+            case 3: currentScreen = this::nawafilView; break;
+            case 4:
                 currentScreen = () -> mushafView(savedPage());
                 break;
             default: currentScreen = this::moreView; break;
@@ -756,7 +758,7 @@ public class MainActivity extends Activity {
         duo.addView(c1, half1);
         duo.addView(c2, half2);
         c1.setOnClickListener(v -> showTab(1));
-        c2.setOnClickListener(v -> showTab(3));
+        c2.setOnClickListener(v -> showTab(4));
         body.addView(duo);
 
         // ---- hadith of the day ----
@@ -3762,6 +3764,7 @@ public class MainActivity extends Activity {
             history.addView(row);
         }
         body.addView(history);
+        addStatsCards(body);
         return scroll(page);
     }
 
@@ -3935,18 +3938,152 @@ public class MainActivity extends Activity {
         return scroll(page);
     }
 
+    /**
+     * The 99 names one at a time: a large name on a soft card, its number, and how far through the
+     * list he has got. Tapping the card or swiping moves on; the position is remembered.
+     */
     View namesView() {
-        LinearLayout page = pageWithHeader("أسماء الله الحسنى", "«ولله الأسماء الحسنى فادعوه بها» — الأعراف 180");
+        LinearLayout page = pageWithHeader("أسماء الله الحسنى", "«ولله الأسماء الحسنى فادعوه بها» — الأعراف ١٨٠");
         LinearLayout body = column(); page.addView(body);
-        LinearLayout c = card();
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Content.NAMES_OF_ALLAH.length; i++) {
-            sb.append(i + 1).append(". ").append(Content.NAMES_OF_ALLAH[i]).append("    ");
-            if ((i + 1) % 3 == 0) sb.append("\n");
+
+        final int total = Content.NAMES_OF_ALLAH.length;
+        final int[] pos = new int[]{Math.max(0, Math.min(total - 1, prefs.getInt("names_pos", 0)))};
+        final int[] seen = new int[]{Math.max(1, Math.min(total, prefs.getInt("names_seen", 1)))};
+
+        LinearLayout prog = card();
+        final TextView progLabel = tv("", 13, MUTED, false);
+        prog.addView(progLabel);
+        final BarView bar = new BarView(this, 0f);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(6));
+        blp.topMargin = dp(8);
+        prog.addView(bar, blp);
+        body.addView(prog);
+
+        LinearLayout big = card();
+        big.setGravity(Gravity.CENTER_HORIZONTAL);
+        big.setPadding(dp(18), dp(26), dp(18), dp(26));
+        big.setBackground(gradient(SOFT, CARD, 18));
+        final TextView num = tv("", 13, MUTED, false);
+        num.setGravity(Gravity.CENTER);
+        final TextView name = tv("", 44, GREEN, true);
+        name.setGravity(Gravity.CENTER);
+        name.setPadding(0, dp(10), 0, dp(10));
+        final TextView hint = tv("اضغط للاسم التالي · اسحب للتنقل", 12, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        big.addView(num);
+        big.addView(name);
+        big.addView(hint);
+        body.addView(big);
+
+        LinearLayout navRow = new LinearLayout(this);
+        navRow.setOrientation(LinearLayout.HORIZONTAL);
+        navRow.setPadding(dp(16), dp(4), dp(16), dp(4));
+        final Button prev = ghostBtn("السابق");
+        final Button next = primaryBtn("التالي");
+        navRow.addView(prev, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, -2, 1);
+        nlp.setMarginStart(dp(8));
+        navRow.addView(next, nlp);
+        body.addView(navRow);
+
+        final Runnable show = () -> {
+            int i = Math.max(0, Math.min(total - 1, pos[0]));
+            name.setText(Content.NAMES_OF_ALLAH[i]);
+            num.setText("الاسم " + ar(i + 1) + " من " + ar(total));
+            if (i + 1 > seen[0]) seen[0] = i + 1;
+            progLabel.setText("وصلت إلى " + ar(seen[0]) + " من " + ar(total) + " اسماً");
+            bar.setRatio((float) seen[0] / total);
+            prefs.edit().putInt("names_pos", i).putInt("names_seen", seen[0]).apply();
+        };
+        show.run();
+        final Runnable go = () -> { if (pos[0] < total - 1) { pos[0]++; show.run(); } };
+        final Runnable back = () -> { if (pos[0] > 0) { pos[0]--; show.run(); } };
+        next.setOnClickListener(v -> go.run());
+        prev.setOnClickListener(v -> back.run());
+        big.setOnClickListener(v -> go.run());
+        final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                if (e1 == null || e2 == null) return false;
+                float dx = e2.getX() - e1.getX();
+                if (Math.abs(dx) < dp(60) || Math.abs(dx) < Math.abs(e2.getY() - e1.getY())) return false;
+                if (dx < 0) go.run(); else back.run();
+                return true;
+            }
+        });
+        ScrollView sv = scroll(page);
+        sv.setOnTouchListener((v, e) -> { gd.onTouchEvent(e); return false; });
+        liveUpdate = show;
+        return sv;
+    }
+
+    /** The rest of the numbers, all read from the same logs and points tables. */
+    void addStatsCards(LinearLayout body) {
+        String today = Db.today();
+        String weekFrom = Db.dayKeyOffset(-6), monthFrom = Db.dayKeyOffset(-29);
+
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.HORIZONTAL);
+        grid.setPadding(dp(10), dp(2), dp(10), dp(2));
+        grid.addView(statBox("الصلوات", ar(db.countLogs(today, "prayer")) + " / ٥", "اليوم"), new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams g2 = new LinearLayout.LayoutParams(0, -2, 1);
+        g2.setMarginStart(dp(8));
+        grid.addView(statBox("هذا الأسبوع", ar(db.countLogsBetween("prayer", weekFrom, today)) + " صلاة",
+                ar(db.countLogsBetween("prayer_jamaah", weekFrom, today)) + " جماعة"), g2);
+        LinearLayout.LayoutParams g3 = new LinearLayout.LayoutParams(0, -2, 1);
+        g3.setMarginStart(dp(8));
+        grid.addView(statBox("من البداية", ar(db.totalLogCount("prayer")) + " صلاة",
+                ar(db.totalLogCount("prayer_jamaah")) + " جماعة"), g3);
+        body.addView(grid);
+
+        LinearLayout adh = card();
+        adh.addView(tv("الأذكار", 15, GREEN2, true));
+        adh.addView(tv("اليوم " + ar(db.countLogs(today, "adhkar")) + " قسم  ·  الأسبوع " + ar(db.countLogsBetween("adhkar", weekFrom, today))
+                + "  ·  الشهر " + ar(db.countLogsBetween("adhkar", monthFrom, today)) + "  ·  الكل " + ar(db.totalLogCount("adhkar")), 13, INK, false));
+        adh.addView(tv("نقاط الأذكار: اليوم " + ar(db.pointsOnActivity(today, "adhkar")) + "  ·  الإجمالي " + ar(db.totalPointsActivity("adhkar")), 12, MUTED, false));
+        body.addView(adh);
+
+        int pagesAll = db.totalLogCount("quran_pages");
+        LinearLayout quran = card();
+        quran.addView(tv("القرآن", 15, GREEN2, true));
+        quran.addView(tv("صفحات اليوم " + ar(db.getLog(today, "quran_pages", "pages")) + "  ·  الإجمالي " + ar(pagesAll) + " صفحة", 13, INK, false));
+        quran.addView(tv("تقدّم الختمة " + ar(Math.round(pagesAll * 100f / 604f)) + "٪ من ٦٠٤ صفحة", 12, MUTED, false));
+        BarView qb = new BarView(this, Math.min(1f, pagesAll / 604f));
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(-1, dp(6));
+        qlp.topMargin = dp(8);
+        quran.addView(qb, qlp);
+        body.addView(quran);
+
+        LinearLayout nafl = card();
+        nafl.addView(tv("النوافل", 15, GREEN2, true));
+        nafl.addView(tv("ركعات اليوم " + ar(db.sumLogs(today, "nafl")) + "  ·  الأسبوع " + ar(db.sumLogsBetween("nafl", weekFrom, today))
+                + "  ·  الإجمالي " + ar(db.totalLogCount("nafl")), 13, INK, false));
+        body.addView(nafl);
+
+        LinearLayout dhikr = card();
+        dhikr.addView(tv("الذكر والورد", 15, GREEN2, true));
+        dhikr.addView(tv("أذكار إضافية اليوم " + ar(db.sumLogs(today, "dhikr")) + "  ·  الإجمالي " + ar(db.totalLogCount("dhikr")), 13, INK, false));
+        dhikr.addView(tv("أيام تحقّق الورد في آخر ٣٠ يوماً: " + ar(db.countLogsBetween("quran_goal", monthFrom, today)), 12, MUTED, false));
+        body.addView(dhikr);
+
+        LinearLayout streak = card();
+        streak.addView(tv("الاستمرار", 15, GREEN2, true));
+        streak.addView(tv("أيام متتابعة بالصلوات الخمس: " + ar(prayerStreak()), 13, INK, false));
+        streak.addView(tv("أيام فيها صلوات: " + ar(db.daysWithPrayers(1)) + "  ·  بخمس صلوات: " + ar(db.daysWithPrayers(5)), 12, MUTED, false));
+        body.addView(streak);
+    }
+
+    /** Consecutive days, ending today or yesterday, with all five prayers logged. */
+    int prayerStreak() {
+        int run = 0;
+        boolean started = false;
+        for (int d = 0; d < 400; d++) {
+            String day = Db.dayKeyOffset(-d);
+            boolean full = db.countLogs(day, "prayer") >= 5;
+            if (full) { run++; started = true; }
+            else if (!started && d == 0) { continue; }
+            else break;
         }
-        c.addView(tv(sb.toString(), 16, INK, false));
-        body.addView(c);
-        return scroll(page);
+        return run;
     }
 
     View duasView() {
