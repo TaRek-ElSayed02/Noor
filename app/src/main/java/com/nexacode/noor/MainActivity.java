@@ -704,6 +704,8 @@ public class MainActivity extends Activity {
         adhkar.addView(adhkarRow(true, today));
         adhkar.addView(hair());
         adhkar.addView(adhkarRow(false, today));
+        adhkar.addView(hair());
+        adhkar.addView(sleepRow(today));
         body.addView(adhkar);
 
         // ---- quick tools ----
@@ -800,6 +802,26 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** أذكار النوم straight from the home card, so he never has to hunt for it. */
+    View sleepRow(final String today) {
+        boolean done = db.getLog(today, "adhkar", "sleep") > 0;
+        LinearLayout row = rowWrap();
+        row.setPadding(0, dp(12), 0, dp(12));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(tv("أذكار النوم", 15, INK, true));
+        col.addView(tv(done ? "مكتملة · +" + pts("adhkar", 10) + " نقطة" : "قبل النوم", 12, MUTED, false));
+        row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(checkDot(done), new LinearLayout.LayoutParams(dp(26), dp(26)));
+        row.setOnClickListener(v -> open(() -> adhkarDetailView(sectionByTitle("أذكار النوم"), "sleep"), "adhkar:أذكار النوم"));
+        return row;
+    }
+
+    Content.Section sectionByTitle(String title) {
+        for (Content.Section s : Content.ADHKAR) if (s.title.equals(title)) return s;
+        return Content.ADHKAR[0];
+    }
+
     float dayProgressRatio(String date) {
         int done = 0, total = 0;
         total += 5; done += db.countLogs(date, "prayer");
@@ -883,6 +905,8 @@ public class MainActivity extends Activity {
         adhkar.addView(adhkarRow(true, today));
         adhkar.addView(hair());
         adhkar.addView(adhkarRow(false, today));
+        adhkar.addView(hair());
+        adhkar.addView(sleepRow(today));
         body.addView(adhkar);
 
         // ---- quran wird ----
@@ -1149,7 +1173,7 @@ public class MainActivity extends Activity {
         LinearLayout add = card();
         add.addView(tv("➕  أضف ذكرك", 17, GREEN2, true));
         add.addView(tv("ذكر خاص بك بعدد مرات تختاره — يُحفظ على جهازك", 12, MUTED, false));
-        add.setOnClickListener(v -> askCustomDhikr(() -> replaceScreen(this::adhkarListView, "adhkar")));
+        add.setOnClickListener(v -> askCustomDhikr("أذكاري", () -> replaceScreen(this::adhkarListView, "adhkar")));
         body.addView(add);
         return scroll(page);
     }
@@ -1226,6 +1250,19 @@ public class MainActivity extends Activity {
 
         page.addView(adhkarStatsCard());
 
+        // "+" adds his own dhikr to this very section, from the top of it.
+        LinearLayout addRow = new LinearLayout(this);
+        addRow.setOrientation(LinearLayout.HORIZONTAL);
+        addRow.setGravity(Gravity.CENTER_VERTICAL);
+        addRow.setPadding(dp(20), dp(8), dp(20), dp(0));
+        TextView plus = tv("➕  أضف ذكرك في هذا القسم", 14, GREEN2, true);
+        plus.setBackground(rounded(SOFT, 12));
+        plus.setPadding(dp(14), dp(10), dp(14), dp(10));
+        plus.setOnClickListener(v -> askCustomDhikr(section.title, () ->
+                replaceScreen(() -> adhkarDetailView(section, confirmKey), "adhkar:" + section.title)));
+        addRow.addView(plus, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(addRow);
+
         final TextView posLbl = tv("", 12, MUTED, false);
         posLbl.setGravity(Gravity.CENTER);
         posLbl.setPadding(0, dp(6), 0, 0);
@@ -1257,10 +1294,8 @@ public class MainActivity extends Activity {
         final LinearLayout footWrap = card();
         final Button confirm = primaryBtn("أتممت الأذكار ✓ احسب النقاط");
         final Button reset = ghostBtn("تصفير هذا القسم");
-        final Button addMore = ghostBtn("➕ أضف ذكراً آخر");
         footWrap.addView(confirm);
         footWrap.addView(reset);
-        if (section.title.equals("أذكاري")) footWrap.addView(addMore);
         page.addView(footWrap);
 
         final Runnable show = () -> {
@@ -1272,7 +1307,7 @@ public class MainActivity extends Activity {
             dnote.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
             int left = rem[i];
             dnum.setText(left > 0 ? ar(left) : "✓");
-            hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط في أي مكان للعدّ" : "تم بحمد الله");
+            hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط على الرقم للعدّ" : "تم بحمد الله");
             posLbl.setText("الذكر " + ar(i + 1) + " من " + ar(items.size()));
             boolean last = i >= items.size() - 1;
             confirm.setVisibility(confirmKey != null && last && left == 0 ? View.VISIBLE : View.GONE);
@@ -1295,11 +1330,9 @@ public class MainActivity extends Activity {
                 if (rem[i] == 0) handler.postDelayed(go, 650);
             }
         };
-        View.OnClickListener click = v -> tap.run();
-        card.setOnClickListener(click);
-        page.setOnClickListener(click);
-        page.setClickable(true);
-        ring.setOnClickListener(click);
+        // Only the number counts; the rest of the page is inert so a stray tap adds nothing.
+        ring.setOnClickListener(v -> tap.run());
+        ring.setClickable(true);
 
         confirm.setOnClickListener(v -> {
             String today = Db.today();
@@ -1313,14 +1346,10 @@ public class MainActivity extends Activity {
             pos[0] = 0;
             show.run();
         });
-        if (section.title.equals("أذكاري")) {
-            addMore.setOnClickListener(v -> askCustomDhikr(() ->
-                    replaceScreen(() -> adhkarDetailView(customSection(), null), "adhkar:أذكاري")));
-        }
 
         ScrollView sv = scroll(page);
         final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onSingleTapUp(MotionEvent e) { tap.run(); return true; }
+            @Override public boolean onSingleTapUp(MotionEvent e) { return false; }
             @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
                 if (e1 == null || e2 == null) return false;
                 float dx = e2.getX() - e1.getX();
@@ -1333,83 +1362,37 @@ public class MainActivity extends Activity {
         return sv;
     }
 
-    /**
-     * One dhikr on its own page: the text large and readable, the count in the middle, and a tap
-     * anywhere on the page counts one.
-     */
-    View dhikrDetailView(final String sectionTitle, final java.util.List<Content.Dhikr> items,
-                         final int[] rem, final int idx, final String confirmKey) {
-        final Content.Dhikr d = items.get(Math.max(0, Math.min(items.size() - 1, idx)));
-        LinearLayout page = pageWithHeader(sectionTitle, "اضغط في أي مكان للعدّ");
-        page.setMinimumHeight(getResources().getDisplayMetrics().heightPixels - dp(150));
-        LinearLayout body = column(); page.addView(body);
-
-        LinearLayout c = card();
-        c.addView(tv(d.text, 19, INK, false));
-        if (!d.virtue.isEmpty()) {
-            TextView v = tv(d.virtue, 12, MUTED, false);
-            v.setPadding(0, dp(8), 0, 0);
-            c.addView(v);
-        }
-        if (!d.ref.isEmpty()) {
-            TextView r = tv(d.ref, 11, MUTED, false);
-            r.setPadding(0, dp(4), 0, 0);
-            c.addView(r);
-        }
-        body.addView(c);
-
-        // The counter sits in the middle of what is left of the screen, so the page reads as one
-        // designed page and the whole of it is a tap target.
-        LinearLayout counterCard = card();
-        counterCard.setGravity(Gravity.CENTER_HORIZONTAL);
-        final TextView big = tv("", 84, GREEN2, true);
-        big.setGravity(Gravity.CENTER);
-        LinearLayout ring = new LinearLayout(this);
-        ring.setOrientation(LinearLayout.VERTICAL);
-        ring.setGravity(Gravity.CENTER);
-        ring.setBackground(rounded(SOFT, 400));
-        ring.addView(big, new LinearLayout.LayoutParams(dp(150), dp(150)));
-        counterCard.addView(ring);
-        final TextView hint = tv("", 14, MUTED, false);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(18), 0, 0);
-        counterCard.addView(hint);
-        counterCard.setOnClickListener(null);
-        counterCard.setGravity(Gravity.CENTER);
-        // The counter panel takes whatever height is left, so the page reads as one designed page
-        // and every part of it is a tap target.
-        body.addView(counterCard, new LinearLayout.LayoutParams(-1, 0, 1f));
-
-        final Runnable refresh = () -> {
-            int left = rem[Math.max(0, Math.min(rem.length - 1, idx))];
-            big.setText(left > 0 ? ar(left) : "✓");
-            hint.setText(left > 0 ? "المتبقي من " + ar(d.count) + " — اضغط في أي مكان للعدّ" : "تم بحمد الله");
-        };
-        refresh.run();
-
-        final View.OnClickListener tap = v -> {
-            int i2 = Math.max(0, Math.min(rem.length - 1, idx));
-            if (rem[i2] > 0) {
-                rem[i2]--;
-                vibrate(rem[i2] == 0 ? 80 : 15);
-                refresh.run();
-            }
-        };
-        c.setOnClickListener(tap);
-        page.setOnClickListener(tap);
-        page.setClickable(true);
-
-        Button back = ghostBtn("رجوع للقائمة");
-        back.setOnClickListener(v -> goBack());
-        LinearLayout backWrap = card(); backWrap.addView(back); body.addView(backWrap);
-
-        ScrollView sv = scroll(page);
-        sv.setOnClickListener(tap);
-        return sv;
-    }
-
     // ---------- custom adhkar (stored on the device, never uploaded) ----------
     static final int CUSTOM_MORNING_CAP = 3;   // how many of the user's own adhkar join صباح/مساء
+
+    /** The user's own adhkar that belong to one section. */
+    java.util.List<Content.Dhikr> customAdhkarFor(String sectionTitle) {
+        java.util.List<Content.Dhikr> out = new java.util.ArrayList<>();
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("custom_adhkar", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                String t = o.optString("t", "");
+                int n = Math.max(1, o.optInt("c", 1));
+                String sec = o.optString("s", "أذكاري");
+                if (sec.equals(sectionTitle) && t.trim().length() > 0)
+                    out.add(new Content.Dhikr(t, n, "", "ذكرك الخاص"));
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    void addCustomDhikr(String text, int count, String sectionTitle) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("custom_adhkar", "[]"));
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("t", text.trim());
+            o.put("c", Math.max(1, count));
+            o.put("s", sectionTitle);
+            arr.put(o);
+            prefs.edit().putString("custom_adhkar", arr.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
 
     java.util.List<Content.Dhikr> customAdhkar() {
         java.util.List<Content.Dhikr> out = new java.util.ArrayList<>();
@@ -1446,7 +1429,7 @@ public class MainActivity extends Activity {
         saveCustomAdhkar(all);
     }
 
-    void askCustomDhikr(Runnable after) {
+    void askCustomDhikr(String sectionTitle, Runnable after) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(8), dp(20), dp(4));
@@ -1465,9 +1448,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("حفظ", (d, w) -> {
                     String t = text.getText().toString().trim();
                     if (t.length() == 0) return;
-                    java.util.List<Content.Dhikr> all = customAdhkar();
-                    all.add(new Content.Dhikr(t, Math.max(1, parseIntSafe(num, 33)), "", "ذكرك الخاص"));
-                    saveCustomAdhkar(all);
+                    addCustomDhikr(t, Math.max(1, parseIntSafe(num, 33)), sectionTitle);
                     if (after != null) after.run();
                 })
                 .setNegativeButton("إلغاء", null)
@@ -1502,12 +1483,10 @@ public class MainActivity extends Activity {
             } else out.add(d);
         }
         boolean me = section.title.equals("أذكار الصباح") || section.title.equals("أذكار المساء");
-        if (me) {
-            int added = 0;
-            for (Content.Dhikr d : customAdhkar()) {
-                if (added >= CUSTOM_MORNING_CAP) break;
-                out.add(d); added++;
-            }
+        int added = 0;
+        for (Content.Dhikr d : customAdhkarFor(section.title)) {
+            if (me && added >= CUSTOM_MORNING_CAP) break;
+            out.add(d); added++;
         }
         return out;
     }
