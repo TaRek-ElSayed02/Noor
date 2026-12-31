@@ -4129,6 +4129,260 @@ public class MainActivity extends Activity {
         return run;
     }
 
+    // ---------- adhan sound ----------
+    static final String[] ADHAN_PREFS = {"adhan_uri_0", "adhan_uri_1", "adhan_uri_2",
+            "adhan_uri_3", "adhan_uri_4", "adhan_uri_5"};
+    final java.util.Map<Integer, TextView> adhanLabels = new java.util.HashMap<>();
+    static final int REQ_SOUND_FILE = 501, REQ_SYSTEM_SOUND = 502;
+    int pendingSoundPrayer = -1;
+
+    String adhanUri(int prayer) {
+        String own = prefs.getString(ADHAN_PREFS[Math.max(0, Math.min(5, prayer))], null);
+        if (own != null) return own;
+        return prefs.getString(prayer == 0 ? "adhan_uri_fajr" : "adhan_uri", null);
+    }
+
+    String soundLabel(String uri) {
+        if (uri == null || uri.length() == 0) return "بدون صوت";
+        if (uri.startsWith("asset:")) return "الأذان المدمج في التطبيق";
+        String u = Uri.decode(uri);
+        int slash = u.lastIndexOf('/');
+        String name = slash >= 0 && slash + 1 < u.length() ? u.substring(slash + 1) : u;
+        if (name.length() > 34) name = name.substring(0, 34) + "…";
+        return name;
+    }
+
+    void playSound(String uri) {
+        if (uri == null || uri.length() == 0) { toast("اختر صوتاً أولاً"); return; }
+        try {
+            Intent play = new Intent(this, AdhanService.class);
+            play.putExtra("uri", uri);
+            play.putExtra("title", "تجربة الصوت");
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(play); else startService(play);
+        } catch (Throwable t) { toast("تعذّر تشغيل الصوت"); }
+    }
+
+    View adhanView() {
+        LinearLayout page = pageWithHeader("صوت الأذان", "كل الأصوات تعمل بدون إنترنت");
+        LinearLayout body = column(); page.addView(body);
+
+        LinearLayout on = card();
+        on.addView(tv("الأذان وقت الصلاة", 16, GREEN2, true));
+        final TextView onState = tv(prefs.getBoolean("adhan_on", false)
+                ? "الأذان يشتغل وقت كل صلاة مفعّلة" : "الأذان مقفول — الإشعارات فقط", 13, MUTED, false);
+        on.addView(onState);
+        final Button onBtn = primaryBtn(prefs.getBoolean("adhan_on", false) ? "إيقاف الأذان" : "تشغيل الأذان");
+        onBtn.setOnClickListener(v -> {
+            boolean now = !prefs.getBoolean("adhan_on", false);
+            prefs.edit().putBoolean("adhan_on", now).apply();
+            onState.setText(now ? "الأذان يشتغل وقت كل صلاة مفعّلة" : "الأذان مقفول — الإشعارات فقط");
+            onBtn.setText(now ? "إيقاف الأذان" : "تشغيل الأذان");
+            PrayerScheduler.scheduleAll(this);
+        });
+        on.addView(onBtn);
+        body.addView(on);
+
+        LinearLayout common = card();
+        common.addView(tv("الصوت الافتراضي لكل الصلوات", 15, GREEN2, true));
+        common.addView(tv(soundLabel(prefs.getString("adhan_uri", null)), 13, INK, false));
+        Button defPick = ghostBtn("اختيار صوت");
+        defPick.setOnClickListener(v -> pickSound(-1));
+        Button defTest = ghostBtn("تجربة");
+        defTest.setOnClickListener(v -> playSound(prefs.getString("adhan_uri", null)));
+        LinearLayout defRow = new LinearLayout(this);
+        defRow.setOrientation(LinearLayout.HORIZONTAL);
+        defRow.addView(defPick, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, -2, 1);
+        dlp.setMarginStart(dp(8));
+        defRow.addView(defTest, dlp);
+        common.addView(defRow);
+        body.addView(common);
+
+        for (int i : new int[]{0, 2, 3, 4, 5}) {
+            final int idx = i;
+            LinearLayout c = card();
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(tv(PrayerTimes.NAMES_AR[i] + (i == 0 ? " · صوت خاص للفجر" : ""), 15, INK, true));
+            final TextView sub = tv(soundLabel(adhanUri(i)), 12, MUTED, false);
+            col.addView(sub);
+            row.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+            Button test = ghostBtn("تجربة");
+            test.setOnClickListener(v -> playSound(adhanUri(idx)));
+            Button pick = ghostBtn("تغيير");
+            pick.setOnClickListener(v -> pickSound(idx));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, dp(38));
+            blp.setMarginStart(dp(6));
+            row.addView(test, blp);
+            LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(-2, dp(38));
+            blp2.setMarginStart(dp(6));
+            row.addView(pick, blp2);
+            c.addView(row);
+            adhanLabels.put(idx, sub);
+            body.addView(c);
+        }
+
+        LinearLayout rem = card();
+        rem.addView(tv("تذكيرات الأذكار", 16, GREEN2, true));
+        final TextView remState = tv(prefs.getBoolean("adhkar_remind", false)
+                ? "التذكيرات مفعّلة: صباح، مساء، نوم" : "التذكيرات مقفولة", 12, MUTED, false);
+        rem.addView(remState);
+        final Button remBtn = primaryBtn(prefs.getBoolean("adhkar_remind", false) ? "إيقاف التذكيرات" : "تشغيل التذكيرات");
+        remBtn.setOnClickListener(v -> {
+            boolean now = !prefs.getBoolean("adhkar_remind", false);
+            prefs.edit().putBoolean("adhkar_remind", now).apply();
+            remState.setText(now ? "التذكيرات مفعّلة: صباح، مساء، نوم" : "التذكيرات مقفولة");
+            remBtn.setText(now ? "إيقاف التذكيرات" : "تشغيل التذكيرات");
+            PrayerScheduler.scheduleAll(this);
+        });
+        rem.addView(remBtn);
+        String[][] times = {{"adhkar_t_morning", "6:30", "الصباح"}, {"adhkar_t_evening", "17:30", "المساء"}, {"adhkar_t_sleep", "21:30", "النوم"}};
+        final EditText[] inputs = new EditText[3];
+        for (int k = 0; k < times.length; k++) {
+            LinearLayout tr = new LinearLayout(this);
+            tr.setOrientation(LinearLayout.HORIZONTAL);
+            tr.setGravity(Gravity.CENTER_VERTICAL);
+            tr.addView(tv("وقت تذكير " + times[k][2] + " (س:د)", 13, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            EditText e = new EditText(this);
+            e.setText(prefs.getString(times[k][0], times[k][1]));
+            e.setTextColor(INK);
+            e.setTextSize(14);
+            inputs[k] = e;
+            tr.addView(e, new LinearLayout.LayoutParams(dp(90), -2));
+            rem.addView(tr);
+        }
+        Button saveTimes = ghostBtn("حفظ الأوقات");
+        saveTimes.setOnClickListener(v -> {
+            for (int k = 0; k < times.length; k++) {
+                String t = inputs[k].getText().toString().trim();
+                prefs.edit().putString(times[k][0], t.length() == 0 ? times[k][1] : t).apply();
+            }
+            PrayerScheduler.scheduleAll(this);
+            toast("حُفظت الأوقات");
+        });
+        rem.addView(saveTimes);
+        body.addView(rem);
+
+        LinearLayout tips = card();
+        tips.addView(tv("ملاحظات", 15, GREEN2, true));
+        tips.addView(tv("• الصوت يشتغل كخدمة في الخلفية، وفي الإشعار زر إيقاف.\n"
+                + "• لو الموبايل أوقف التطبيق، اسمح له بالعمل في الخلفية من شاشة الصلاحيات.\n"
+                + "• وضع «عدم الإزعاج» يمنع الصوت إلا لو سمحت لنور بالوصول له.", 12, MUTED, false));
+        Button permBtn2 = ghostBtn("صلاحيات التشغيل في الخلفية والصوت");
+        permBtn2.setOnClickListener(v -> open(() -> permissionsView(), "perms"));
+        tips.addView(permBtn2);
+        body.addView(tips);
+        return scroll(page);
+    }
+
+    void pickSound(int prayer) {
+        pendingSoundPrayer = prayer;
+        new AlertDialog.Builder(this)
+                .setTitle("من أين الصوت؟")
+                .setItems(new String[]{"الأذان المدمج في التطبيق (يعمل بدون إنترنت)",
+                                "ملف صوتي من الموبايل", "نغمة من نغمات النظام", "بدون صوت لهذه الصلاة"},
+                        (d, which) -> {
+                            if (which == 0) {
+                                saveSound(Uri.parse("asset:adhan/azan_full.mp3"));
+                            } else if (which == 1) {
+                                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                                i.addCategory(Intent.CATEGORY_OPENABLE);
+                                i.setType("audio/*");
+                                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                try { startActivityForResult(i, REQ_SOUND_FILE); }
+                                catch (Exception e) { toast("لا يوجد تطبيق لاختيار ملف"); }
+                            } else if (which == 2) {
+                                Intent i = new Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER);
+                                i.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE,
+                                        android.media.RingtoneManager.TYPE_ALARM);
+                                i.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+                                i.putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true);
+                                try { startActivityForResult(i, REQ_SYSTEM_SOUND); }
+                                catch (Exception e) { toast("لا يوجد تطبيق للنغمات"); }
+                            } else {
+                                saveSound(null);
+                            }
+                        })
+                .show();
+    }
+
+    void saveSound(Uri uri) {
+        String val = uri == null ? "" : uri.toString();
+        String key = pendingSoundPrayer < 0 ? "adhan_uri" : ADHAN_PREFS[pendingSoundPrayer];
+        prefs.edit().putString(key, val).apply();
+        if (pendingSoundPrayer == 0) prefs.edit().putString("adhan_uri_fajr", val).apply();
+        TextView sub = adhanLabels.get(pendingSoundPrayer);
+        if (sub != null) sub.setText(soundLabel(val));
+        PrayerScheduler.scheduleAll(this);
+        replaceScreen(this::adhanView, "adhan");
+    }
+
+    // ---------- permissions ----------
+    View permissionsView() {
+        LinearLayout page = pageWithHeader("الصلاحيات", "عشان الأذان والتنبيهات يوصلوا في وقتهم");
+        LinearLayout body = column(); page.addView(body);
+
+        LinearLayout c1 = card();
+        c1.addView(tv("المنبهات الدقيقة", 16, GREEN2, true));
+        c1.addView(tv("بدونها قد يتأخر التنبيه دقائق.", 12, MUTED, false));
+        Button exact = primaryBtn("فتح إعدادات المنبهات الدقيقة");
+        exact.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception e) { toast("افتح إعدادات التطبيق واسمح بالمنبهات"); }
+        });
+        c1.addView(exact);
+        body.addView(c1);
+
+        LinearLayout c2 = card();
+        c2.addView(tv("العمل في الخلفية (البطارية)", 16, GREEN2, true));
+        c2.addView(tv("بعض الموبايلات توقف التطبيق فتضيع التنبيهات.", 12, MUTED, false));
+        Button batt = primaryBtn("إعدادات البطارية");
+        batt.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                i.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception e) {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                catch (Exception e2) { toast("افتح إعدادات البطارية واسمح لنور"); }
+            }
+        });
+        c2.addView(batt);
+        body.addView(c2);
+
+        LinearLayout c3 = card();
+        c3.addView(tv("عدم الإزعاج", 16, GREEN2, true));
+        c3.addView(tv("لو وضع عدم الإزعاج شغال، الصوت مش هيطلع إلا لو سمحت لنور بالوصول.", 12, MUTED, false));
+        Button dnd = ghostBtn("إعدادات عدم الإزعاج");
+        dnd.setOnClickListener(v -> {
+            try { startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)); }
+            catch (Exception e) { toast("افتح إعدادات عدم الإزعاج"); }
+        });
+        c3.addView(dnd);
+        body.addView(c3);
+
+        LinearLayout c4 = card();
+        c4.addView(tv("إشعارات التطبيق", 16, GREEN2, true));
+        Button notif = ghostBtn("فتح إعدادات الإشعارات");
+        notif.setOnClickListener(v -> {
+            try {
+                Intent i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                startActivity(i);
+            } catch (Exception e) { toast("افتح إعدادات الإشعارات"); }
+        });
+        c4.addView(notif);
+        body.addView(c4);
+        return scroll(page);
+    }
+
+
     View duasView() {
         LinearLayout page = pageWithHeader("أدعية مختارة", "ادعُ الله وأنت موقن بالإجابة");
         LinearLayout body = column(); page.addView(body);
@@ -4253,7 +4507,13 @@ public class MainActivity extends Activity {
         EditText afterInput = numInput(String.valueOf(prefs.getInt("notify_after", 0)));
         afterRow.addView(afterInput, new LinearLayout.LayoutParams(dp(80), -2));
         notif.addView(afterRow);
-        notif.addView(tv("الإشعارات مكتوبة فقط بدون صوت، كما طلبت.", 13, GREEN2, true));
+        notif.addView(tv("إشعارات الصلاة المكتوبة تصل حتى لو كان الصوت مقفولاً.", 12, MUTED, false));
+        Button adhanBtn = primaryBtn("صوت الأذان والأصوات");
+        adhanBtn.setOnClickListener(v -> open(() -> adhanView(), "adhan"));
+        notif.addView(adhanBtn);
+        Button permBtn = ghostBtn("صلاحيات التشغيل في الخلفية والصوت");
+        permBtn.setOnClickListener(v -> open(() -> permissionsView(), "perms"));
+        notif.addView(permBtn);
         if (Build.VERSION.SDK_INT >= 31) {
             android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
             if (am != null && !am.canScheduleExactAlarms()) {
@@ -4392,6 +4652,25 @@ public class MainActivity extends Activity {
     // ---------- backup export/import ----------
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // Choosing an adhan sound comes through here too, and a ringtone picker returns no data URI.
+        if (requestCode == REQ_SOUND_FILE || requestCode == REQ_SYSTEM_SOUND) {
+            try {
+                if (resultCode != RESULT_OK || data == null) return;
+                if (requestCode == REQ_SOUND_FILE) {
+                    Uri uri = data.getData();
+                    if (uri != null) {
+                        try {
+                            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (Throwable ignored) { }
+                        saveSound(uri);
+                    }
+                } else {
+                    Uri uri = data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+                    saveSound(uri);
+                }
+            } catch (Throwable ignored) { }
+            return;
+        }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try {

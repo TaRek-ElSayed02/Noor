@@ -20,12 +20,29 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");
         boolean silent = intent.getBooleanExtra("silent", false);
+        int prayer = intent.getIntExtra("prayer", -1);
+        String kind = intent.getStringExtra("kind");
+        boolean adhkar = intent.getBooleanExtra("adhkar", false);
+        if (adhkar) silent = false;
+        // Prayer time with the adhan switched on: play the chosen sound in a foreground service.
+        if ("time".equals(kind) && prayer >= 0) {
+            String uri = AdhanService.soundFor(context, prayer);
+            if (uri != null && uri.length() > 0) {
+                try {
+                    Intent play = new Intent(context, AdhanService.class);
+                    play.putExtra("uri", uri);
+                    play.putExtra("title", title);
+                    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(play);
+                    else context.startService(play);
+                } catch (Throwable ignored) { }
+            }
+        }
         if (title == null) title = "حان وقت الصلاة";
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        String channelId = silent ? "prayer_silent" : "prayer";
+        String channelId = silent ? "prayer_silent" : (adhkar ? "adhkar" : "prayer");
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(channelId,
-                    silent ? "مواقيت الصلاة (صامت)" : "مواقيت الصلاة",
+                    silent ? "مواقيت الصلاة (صامت)" : (adhkar ? "تذكير الأذكار" : "مواقيت الصلاة"),
                     silent ? NotificationManager.IMPORTANCE_LOW : NotificationManager.IMPORTANCE_HIGH);
             if (!silent) {
                 Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -62,7 +79,7 @@ class PrayerScheduler {
         SharedPreferences prefs = context.getSharedPreferences("noor", Context.MODE_PRIVATE);
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        for (int code = 100; code < 140; code++) {
+        for (int code = 100; code < 240; code++) {
             Intent intent = new Intent(context, PrayerAlarmReceiver.class);
             PendingIntent pi = PendingIntent.getBroadcast(context, code, intent,
                     PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
@@ -85,17 +102,54 @@ class PrayerScheduler {
                 if (!prefs.getBoolean("notify_" + i, prefs.getBoolean("notify", true))) continue;
                 double t = times[i] + prefs.getInt("adj_" + i, 0);
                 scheduleOne(context, am, date, t, now, 100 + day * 10 + i, silent,
-                        "حان الآن وقت صلاة " + PrayerTimes.NAMES_AR[i], "حي على الصلاة، حي على الفلاح");
+                        "حان الآن وقت صلاة " + PrayerTimes.NAMES_AR[i], "حي على الصلاة، حي على الفلاح",
+                        i, "time", false);
                 if (before > 0) scheduleOne(context, am, date, t - before, now, 100 + day * 10 + i + 30, silent,
-                        "اقترب وقت صلاة " + PrayerTimes.NAMES_AR[i], "بعد " + before + " دقيقة بإذن الله");
+                        "اقترب وقت صلاة " + PrayerTimes.NAMES_AR[i], "بعد " + before + " دقيقة بإذن الله",
+                        i, "before", false);
                 if (after > 0) scheduleOne(context, am, date, t + after, now, 100 + day * 10 + i + 60, silent,
-                        "هل صليت " + PrayerTimes.NAMES_AR[i] + "؟", "سجّل صلاتك في نور واطمئن");
+                        "هل صليت " + PrayerTimes.NAMES_AR[i] + "؟", "سجّل صلاتك في نور واطمئن",
+                        i, "after", false);
+            }
+        }
+        scheduleAdhkar(context, am, prefs, now);
+    }
+
+    /** Morning, evening and sleep reminders, each at the minute the user set, with a sound. */
+    private static void scheduleAdhkar(Context context, AlarmManager am, SharedPreferences prefs, Calendar now) {
+        if (!prefs.getBoolean("adhkar_remind", false)) return;
+        String[][] defs = {
+                {"adhkar_t_morning", "6:30", "أذكار الصباح", "ابدأ يومك بذكر الله — افتح نور"},
+                {"adhkar_t_evening", "17:30", "أذكار المساء", "حان وقت أذكار المساء"},
+                {"adhkar_t_sleep", "21:30", "أذكار النوم", "أذكار النوم قبل أن تنام"},
+        };
+        for (int k = 0; k < defs.length; k++) {
+            int mins = parseTime(prefs.getString(defs[k][0], defs[k][1]), 390 + k * 360);
+            for (int day = 0; day < 3; day++) {
+                Calendar date = (Calendar) now.clone();
+                date.add(Calendar.DAY_OF_MONTH, day);
+                scheduleOne(context, am, date, mins, now, 200 + day * 10 + k, false,
+                        defs[k][2], defs[k][3], -1, "adhkar", true);
             }
         }
     }
 
+    static int parseTime(String hhmm, int def) {
+        try {
+            String[] p = hhmm.split(":");
+            int h = Integer.parseInt(p[0].trim()), m = Integer.parseInt(p[1].trim());
+            return Math.max(0, Math.min(1439, h * 60 + m));
+        } catch (Exception e) { return def; }
+    }
+
     private static void scheduleOne(Context context, AlarmManager am, Calendar date, double minutes,
                                     Calendar now, int code, boolean silent, String title, String body) {
+        scheduleOne(context, am, date, minutes, now, code, silent, title, body, -1, "time", false);
+    }
+
+    private static void scheduleOne(Context context, AlarmManager am, Calendar date, double minutes,
+                                    Calendar now, int code, boolean silent, String title, String body,
+                                    int prayer, String kind, boolean adhkar) {
         Calendar at = (Calendar) date.clone();
         at.set(Calendar.HOUR_OF_DAY, 0); at.set(Calendar.MINUTE, 0); at.set(Calendar.SECOND, 0);
         at.add(Calendar.MINUTE, (int) Math.round(minutes));
@@ -104,6 +158,9 @@ class PrayerScheduler {
         intent.putExtra("title", title);
         intent.putExtra("body", body);
         intent.putExtra("silent", silent);
+        intent.putExtra("prayer", prayer);
+        intent.putExtra("kind", kind);
+        intent.putExtra("adhkar", adhkar);
         PendingIntent pi = PendingIntent.getBroadcast(context, code, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
