@@ -27,6 +27,17 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
         // Prayer time with the adhan switched on: play the chosen sound in a foreground service.
         if ("time".equals(kind) && prayer >= 0) {
             String uri = AdhanService.soundFor(context, prayer);
+            // Respect the phone's silent/vibrate mode unless the user turned that off.
+            if (uri != null && uri.length() > 0) {
+                SharedPreferences p0 = context.getSharedPreferences("noor", Context.MODE_PRIVATE);
+                if (p0.getBoolean("adhan_respect_silent", true)) {
+                    android.media.AudioManager am0 =
+                            (android.media.AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                    if (am0 != null && am0.getRingerMode() != android.media.AudioManager.RINGER_MODE_NORMAL) {
+                        uri = null;
+                    }
+                }
+            }
             if (uri != null && uri.length() > 0) {
                 try {
                     Intent play = new Intent(context, AdhanService.class);

@@ -4266,6 +4266,23 @@ public class MainActivity extends Activity {
         rem.addView(saveTimes);
         body.addView(rem);
 
+        LinearLayout silent = card();
+        silent.addView(tv("احترام الوضع الصامت", 16, GREEN2, true));
+        final TextView silentState = tv(prefs.getBoolean("adhan_respect_silent", true)
+                ? "مفعّل: لو الموبايل صامت أو اهتزاز، الأذان يفضل ساكت والإشعار يظهر"
+                : "مقفول: الأذان هيشتغل حتى لو الموبايل صامت", 12, MUTED, false);
+        silent.addView(silentState);
+        final Button silentBtn = ghostBtn(prefs.getBoolean("adhan_respect_silent", true) ? "إلغاء الاحترام" : "تفعيل الاحترام");
+        silentBtn.setOnClickListener(v -> {
+            boolean now = !prefs.getBoolean("adhan_respect_silent", true);
+            prefs.edit().putBoolean("adhan_respect_silent", now).apply();
+            silentState.setText(now ? "مفعّل: لو الموبايل صامت أو اهتزاز، الأذان يفضل ساكت والإشعار يظهر"
+                    : "مقفول: الأذان هيشتغل حتى لو الموبايل صامت");
+            silentBtn.setText(now ? "إلغاء الاحترام" : "تفعيل الاحترام");
+        });
+        silent.addView(silentBtn);
+        body.addView(silent);
+
         LinearLayout tips = card();
         tips.addView(tv("ملاحظات", 15, GREEN2, true));
         tips.addView(tv("• الصوت يشتغل كخدمة في الخلفية، وفي الإشعار زر إيقاف.\n"
