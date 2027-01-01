@@ -50,20 +50,39 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
         }
         if (title == null) title = "حان وقت الصلاة";
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        String channelId = adhkar ? "adhkar" : (silent ? "prayer_silent" : "prayer");
+        SharedPreferences prefs = context.getSharedPreferences("noor", Context.MODE_PRIVATE);
+        String choice = prefs.getString("adhkar_sound", "chime");
+        boolean softChime = !"default".equals(choice);
+        String channelId = adhkar ? ("adhkar_" + choice) : (silent ? "prayer_silent" : "prayer");
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(channelId,
-                    silent ? "مواقيت الصلاة (صامت)" : (adhkar ? "تذكير الأذكار" : "مواقيت الصلاة"),
+                    adhkar ? ("تذكير الأذكار (" + PrayerScheduler.adhkarToneName(choice) + ")")
+                            : (silent ? "مواقيت الصلاة (صامت)" : "مواقيت الصلاة"),
                     silent ? NotificationManager.IMPORTANCE_LOW : NotificationManager.IMPORTANCE_HIGH);
             if (!silent) {
-                Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-                ch.setSound(sound, new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
+                Uri sound = adhkar && softChime
+                        ? Uri.parse("android.resource://" + context.getPackageName() + "/" + PrayerScheduler.adhkarToneRes(choice))
+                        : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(adhkar ? AudioAttributes.USAGE_NOTIFICATION_EVENT : AudioAttributes.USAGE_NOTIFICATION)
+                        .build();
+                ch.setSound(sound, attrs);
+                if (adhkar) ch.setVibrationPattern(new long[]{0, 180, 120, 180});
             } else ch.setSound(null, null);
             nm.createNotificationChannel(ch);
         }
         Intent open = new Intent(context, MainActivity.class);
-        PendingIntent pi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE);
+        open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (adhkar) {
+            // Each reminder carries its own section, so the tap lands on the right page.
+            String section = "أذكار الصباح";
+            if (title != null && title.contains("المساء")) section = "أذكار المساء";
+            else if (title != null && title.contains("النوم")) section = "أذكار النوم";
+            open.putExtra("open_adhkar", section);
+        }
+        int reqCode = adhkar ? ("adhkar_" + title).hashCode() : 0;
+        PendingIntent pi = PendingIntent.getActivity(context, reqCode, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         android.app.Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new android.app.Notification.Builder(context, channelId)
                 : new android.app.Notification.Builder(context);
@@ -86,6 +105,21 @@ class BootReceiver extends BroadcastReceiver {
 }
 
 class PrayerScheduler {
+    static int adhkarToneRes(String choice) {
+        if ("chime2".equals(choice)) return R.raw.adhkar_chime_2;
+        if ("chime3".equals(choice)) return R.raw.adhkar_chime_3;
+        if ("chime4".equals(choice)) return R.raw.adhkar_chime_4;
+        return R.raw.adhkar_chime;
+    }
+
+    static String adhkarToneName(String choice) {
+        if ("chime2".equals(choice)) return "نغمة الجرس الهادئ";
+        if ("chime3".equals(choice)) return "نغمة الصعود";
+        if ("chime4".equals(choice)) return "نغمة الطرق المزدوج";
+        if ("default".equals(choice)) return "نغمة إشعارات الموبايل";
+        return "نغمة نور الهادئة";
+    }
+
     static void scheduleAll(Context context) {
         SharedPreferences prefs = context.getSharedPreferences("noor", Context.MODE_PRIVATE);
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);

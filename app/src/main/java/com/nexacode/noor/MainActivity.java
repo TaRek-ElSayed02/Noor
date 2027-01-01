@@ -131,6 +131,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         try { migrateExtraDhikr(); } catch (Throwable ignored) { }
         showTab(0);
+        openAdhkarFromIntent(getIntent());
         PrayerScheduler.scheduleAll(this);
         checkAchievements(false);
     }
@@ -201,6 +202,23 @@ public class MainActivity extends Activity {
     }
     @Override protected void onDestroy() { super.onDestroy(); stopTicker(); stopCompass(); }
     @Override protected void onPause() { super.onPause(); if (ticker != null) handler.removeCallbacks(ticker); }
+    /** A tap on an adhkar reminder lands on that reminder's own page. */
+    void openAdhkarFromIntent(Intent intent) {
+        try {
+            if (intent == null) return;
+            final String section = intent.getStringExtra("open_adhkar");
+            if (section == null || section.length() == 0) return;
+            intent.removeExtra("open_adhkar");
+            content.post(() -> open(() -> adhkarDetailView(sectionByTitle(section), null), "adhkar:" + section));
+        } catch (Throwable ignored) { }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openAdhkarFromIntent(intent);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (ticker != null) handler.post(ticker);
@@ -4272,6 +4290,27 @@ public class MainActivity extends Activity {
         Button testRem = primaryBtn("تجربة التذكير الآن");
         testRem.setOnClickListener(v -> sendAdhkarTest());
         rem.addView(testRem);
+
+        final TextView soundState = tv(soundChoiceLabel(), 12, MUTED, false);
+        soundState.setPadding(0, dp(10), 0, 0);
+        rem.addView(soundState);
+        Button soundBtn = ghostBtn("تغيير نغمة التذكير (مع تجربة)");
+        soundBtn.setOnClickListener(v -> {
+            final String[] keys = {"chime", "chime2", "chime3", "chime4", "default"};
+            final String[] names = new String[keys.length];
+            for (int q = 0; q < keys.length; q++) names[q] = PrayerScheduler.adhkarToneName(keys[q]);
+            new AlertDialog.Builder(this)
+                    .setTitle("نغمة تذكير الأذكار — دوس تسمعها")
+                    .setItems(names, (d, which) -> {
+                        prefs.edit().putString("adhkar_sound", keys[which]).apply();
+                        soundState.setText(soundChoiceLabel());
+                        if ("default".equals(keys[which])) sendAdhkarTest();
+                        else previewTone(keys[which]);
+                    })
+                    .setNegativeButton("إلغاء", null)
+                    .show();
+        });
+        rem.addView(soundBtn);
         android.app.NotificationManager nm0 = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         boolean notifOn = nm0 == null || nm0.areNotificationsEnabled();
         if (!notifOn) {
@@ -4311,6 +4350,21 @@ public class MainActivity extends Activity {
         tips.addView(permBtn2);
         body.addView(tips);
         return scroll(page);
+    }
+
+    String soundChoiceLabel() {
+        return "النغمة: " + PrayerScheduler.adhkarToneName(prefs.getString("adhkar_sound", "chime"));
+    }
+
+    /** Plays one of the four bundled chimes so he can hear it before choosing. */
+    void previewTone(String choice) {
+        try {
+            android.media.MediaPlayer mp = android.media.MediaPlayer.create(this,
+                    PrayerScheduler.adhkarToneRes(choice));
+            if (mp == null) return;
+            mp.setOnCompletionListener(x -> { try { x.release(); } catch (Throwable ignored) { } });
+            mp.start();
+        } catch (Throwable ignored) { }
     }
 
     /** Posts the adhkar reminder through the real path, so he can hear it and see it now. */
