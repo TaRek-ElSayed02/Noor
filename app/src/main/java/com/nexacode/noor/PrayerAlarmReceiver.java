@@ -130,12 +130,12 @@ class PrayerScheduler {
     private static void scheduleAdhkar(Context context, AlarmManager am, SharedPreferences prefs, Calendar now) {
         if (!prefs.getBoolean("adhkar_remind", false)) return;
         String[][] defs = {
-                {"adhkar_t_morning", "6:30", "أذكار الصباح", "ابدأ يومك بذكر الله — افتح نور"},
-                {"adhkar_t_evening", "17:30", "أذكار المساء", "حان وقت أذكار المساء"},
-                {"adhkar_t_sleep", "21:30", "أذكار النوم", "أذكار النوم قبل أن تنام"},
+                {"adhkar_t_morning", "5:00", "أذكار الصباح", "ابدأ يومك بذكر الله — افتح نور"},
+                {"adhkar_t_evening", "17:00", "أذكار المساء", "حان وقت أذكار المساء"},
+                {"adhkar_t_sleep", "21:00", "أذكار النوم", "أذكار النوم قبل أن تنام"},
         };
         for (int k = 0; k < defs.length; k++) {
-            int mins = parseTime(prefs.getString(defs[k][0], defs[k][1]), 390 + k * 360);
+            int mins = parseTime(prefs.getString(defs[k][0], defs[k][1]), 300 + k * 360);
             for (int day = 0; day < 3; day++) {
                 Calendar date = (Calendar) now.clone();
                 date.add(Calendar.DAY_OF_MONTH, day);

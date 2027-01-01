@@ -4239,7 +4239,7 @@ public class MainActivity extends Activity {
             PrayerScheduler.scheduleAll(this);
         });
         rem.addView(remBtn);
-        String[][] times = {{"adhkar_t_morning", "6:30", "الصباح"}, {"adhkar_t_evening", "17:30", "المساء"}, {"adhkar_t_sleep", "21:30", "النوم"}};
+        String[][] times = {{"adhkar_t_morning", "5:00", "الصباح"}, {"adhkar_t_evening", "17:00", "المساء"}, {"adhkar_t_sleep", "21:00", "النوم"}};
         final EditText[] inputs = new EditText[3];
         for (int k = 0; k < times.length; k++) {
             LinearLayout tr = new LinearLayout(this);
