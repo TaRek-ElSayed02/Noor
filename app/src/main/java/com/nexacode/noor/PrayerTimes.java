@@ -63,7 +63,8 @@ public class PrayerTimes {
         long m = ((total % 60) + 60) % 60;
         String suffix = h < 12 ? "ص" : "م";
         long h12 = h % 12; if (h12 == 0) h12 = 12;
-        return h12 + ":" + String.format("%02d", m) + " " + suffix;
+        // LRI…PDI keeps "12:50" from being reordered by the Arabic right-to-left context.
+        return "\u2066" + h12 + ":" + String.format("%02d", m) + "\u2069 " + suffix;
     }
 
     /** Qibla bearing in degrees from true north. */

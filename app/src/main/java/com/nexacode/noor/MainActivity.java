@@ -609,7 +609,10 @@ public class MainActivity extends Activity {
                 canvas.drawRoundRect(new RectF(0, 0, Math.max(fw, h), h), h / 2f, h / 2f, paint);
             }
         }
-    }    void vibrate(long ms) {
+    }    /** Wraps a clock, date or number run so the Arabic RTL context cannot reorder it. */
+    static String ltr(String s) { return "\u2066" + s + "\u2069"; }
+
+    void vibrate(long ms) {
         Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
         if (v != null) v.vibrate(ms);
     }
@@ -1170,7 +1173,7 @@ public class MainActivity extends Activity {
         String meta;
         if (done) {
             long ts = db.getLogTs(today, "prayer", PRAYER_KEYS[i]);
-            String at = new SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(ts));
+            String at = ltr(new SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(ts)));
             meta = at + "  ·  " + PrayerTimes.format(times[i]) + (jamaah ? "  ·  في جماعة" : "");
         } else {
             meta = PrayerTimes.format(times[i]) + "  ·  +" + pts("prayer", 20) + " نقطة";
@@ -1281,7 +1284,7 @@ public class MainActivity extends Activity {
                 String meta;
                 if (done) {
                     long ts = db.getLogTs(today, "prayer", PRAYER_KEYS[i]);
-                    String at = new SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(ts));
+                    String at = ltr(new SimpleDateFormat("h:mm a", Locale.US).format(new java.util.Date(ts)));
                     meta = at + "  ·  " + PrayerTimes.format(times[i]);
                 } else {
                     meta = PrayerTimes.format(times[i]) + "  ·  +" + pts("prayer", 20) + " نقطة";
@@ -3887,7 +3890,7 @@ public class MainActivity extends Activity {
             LinearLayout c = card();
             c.setAlpha(ts > 0 ? 1f : 0.55f);
             c.addView(tv((ts > 0 ? "🏆 " : "🔒 ") + a[1], 16, INK, true));
-            c.addView(tv(a[2] + (ts > 0 ? " • حصلت عليه " + new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date(ts)) : ""), 12, MUTED, false));
+            c.addView(tv(a[2] + (ts > 0 ? " • حصلت عليه " + ltr(new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date(ts))) : ""), 12, MUTED, false));
             body.addView(c);
         }
         return scroll(page);
@@ -4263,11 +4266,14 @@ public class MainActivity extends Activity {
             LinearLayout tr = new LinearLayout(this);
             tr.setOrientation(LinearLayout.HORIZONTAL);
             tr.setGravity(Gravity.CENTER_VERTICAL);
-            tr.addView(tv("وقت تذكير " + times[k][2] + " (س:د)", 13, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+            tr.addView(tv("وقت تذكير " + times[k][2] + " — مثال " + ltr("5:00"), 13, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
             EditText e = new EditText(this);
             e.setText(prefs.getString(times[k][0], times[k][1]));
             e.setTextColor(INK);
             e.setTextSize(14);
+            // A time field is a left-to-right value even inside an Arabic screen.
+            e.setTextDirection(View.TEXT_DIRECTION_LTR);
+            e.setGravity(Gravity.START);
             inputs[k] = e;
             tr.addView(e, new LinearLayout.LayoutParams(dp(90), -2));
             rem.addView(tr);
