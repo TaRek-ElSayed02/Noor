@@ -14,6 +14,8 @@ import android.net.Uri;
 import android.os.Build;
 
 import java.util.Calendar;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 public class PrayerAlarmReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
@@ -24,31 +26,18 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
         String kind = intent.getStringExtra("kind");
         boolean adhkar = intent.getBooleanExtra("adhkar", false);
         if (adhkar) silent = false;
-        // Prayer time with the adhan switched on: play the chosen sound in a foreground service.
+        if (title == null) title = "حان وقت الصلاة";
+        // Prayer time: the adhan goes through the real service path. When it cannot start, the
+        // user gets a notification that says why instead of silence.
         if ("time".equals(kind) && prayer >= 0) {
-            String uri = AdhanService.soundFor(context, prayer);
-            // Respect the phone's silent/vibrate mode unless the user turned that off.
-            if (uri != null && uri.length() > 0) {
-                SharedPreferences p0 = context.getSharedPreferences("noor", Context.MODE_PRIVATE);
-                if (p0.getBoolean("adhan_respect_silent", true)) {
-                    android.media.AudioManager am0 =
-                            (android.media.AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-                    if (am0 != null && am0.getRingerMode() != android.media.AudioManager.RINGER_MODE_NORMAL) {
-                        uri = null;
-                    }
-                }
-            }
-            if (uri != null && uri.length() > 0) {
-                try {
-                    Intent play = new Intent(context, AdhanService.class);
-                    play.putExtra("uri", uri);
-                    play.putExtra("title", title);
-                    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(play);
-                    else context.startService(play);
-                } catch (Throwable ignored) { }
+            String why = AdhanService.startFor(context, prayer, title);
+            if (why != null) {
+                String name = (prayer >= 0 && prayer < PrayerTimes.NAMES_AR.length)
+                        ? PrayerTimes.NAMES_AR[prayer] : "الصلاة";
+                AdhanService.postProblem(context, "الأذان مش هيشتغل — " + name, why,
+                        AdhanService.soundFor(context, prayer));
             }
         }
-        if (title == null) title = "حان وقت الصلاة";
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         SharedPreferences prefs = context.getSharedPreferences("noor", Context.MODE_PRIVATE);
         String choice = prefs.getString("adhkar_sound", "chime");
@@ -105,6 +94,11 @@ class BootReceiver extends BroadcastReceiver {
 }
 
 class PrayerScheduler {
+    /** How many days of alarms are kept ready, so a phone left alone still gets its adhan. */
+    static final int DAYS_AHEAD = 7;
+    /** The alarm request codes currently set, so the next re-arm cancels exactly those. */
+    static final String CODE_KEY = "alarm_codes";
+
     static int adhkarToneRes(String choice) {
         if ("chime2".equals(choice)) return R.raw.adhkar_chime_2;
         if ("chime3".equals(choice)) return R.raw.adhkar_chime_3;
@@ -124,44 +118,67 @@ class PrayerScheduler {
         SharedPreferences prefs = context.getSharedPreferences("noor", Context.MODE_PRIVATE);
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        for (int code = 100; code < 240; code++) {
-            Intent intent = new Intent(context, PrayerAlarmReceiver.class);
-            PendingIntent pi = PendingIntent.getBroadcast(context, code, intent,
-                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
-            if (pi != null) { am.cancel(pi); pi.cancel(); }
-        }
+        cancelPrevious(context, am, prefs);
+        Set<Integer> codes = new LinkedHashSet<>();
         double lat = prefs.getFloat("lat", 30.0444f);
         double lng = prefs.getFloat("lng", 31.2357f);
         PrayerTimes.Method method = PrayerTimes.METHODS[prefs.getInt("method", 0)];
         int asr = prefs.getInt("asr", 1);
         int before = prefs.getInt("notify_before", 0);
         int after = prefs.getInt("notify_after", 0);
-        boolean silent = true; // written notifications only, no sound (owner request)
+        boolean silent = true; // written notifications only: the adhan is the sound (owner request)
         Calendar now = Calendar.getInstance();
         int[] tracked = {0, 2, 3, 4, 5};
-        for (int day = 0; day < 3; day++) {
+        for (int day = 0; day < DAYS_AHEAD; day++) {
             Calendar date = (Calendar) now.clone();
             date.add(Calendar.DAY_OF_MONTH, day);
             double[] times = PrayerTimes.compute(date, lat, lng, method, asr);
             for (int i : tracked) {
                 if (!prefs.getBoolean("notify_" + i, prefs.getBoolean("notify", true))) continue;
                 double t = times[i] + prefs.getInt("adj_" + i, 0);
-                scheduleOne(context, am, date, t, now, 100 + day * 10 + i, silent,
+                if (scheduleOne(context, am, date, t, now, 1000 + day * 10 + i, silent,
                         "حان الآن وقت صلاة " + PrayerTimes.NAMES_AR[i], "حي على الصلاة، حي على الفلاح",
-                        i, "time", false);
-                if (before > 0) scheduleOne(context, am, date, t - before, now, 100 + day * 10 + i + 30, silent,
+                        i, "time", false)) codes.add(1000 + day * 10 + i);
+                if (before > 0 && scheduleOne(context, am, date, t - before, now, 2000 + day * 10 + i, silent,
                         "اقترب وقت صلاة " + PrayerTimes.NAMES_AR[i], "بعد " + before + " دقيقة بإذن الله",
-                        i, "before", false);
-                if (after > 0) scheduleOne(context, am, date, t + after, now, 100 + day * 10 + i + 60, silent,
+                        i, "before", false)) codes.add(2000 + day * 10 + i);
+                if (after > 0 && scheduleOne(context, am, date, t + after, now, 3000 + day * 10 + i, silent,
                         "هل صليت " + PrayerTimes.NAMES_AR[i] + "؟", "سجّل صلاتك في نور واطمئن",
-                        i, "after", false);
+                        i, "after", false)) codes.add(3000 + day * 10 + i);
             }
         }
-        scheduleAdhkar(context, am, prefs, now);
+        scheduleAdhkar(context, am, prefs, now, codes);
+        StringBuilder sb = new StringBuilder();
+        for (Integer c : codes) { if (sb.length() > 0) sb.append(','); sb.append(c); }
+        prefs.edit().putString(CODE_KEY, sb.toString()).apply();
+    }
+
+    /** Cancels exactly the alarms this app set last time, so nothing is left behind. */
+    private static void cancelPrevious(Context context, AlarmManager am, SharedPreferences prefs) {
+        String old = prefs.getString(CODE_KEY, "");
+        if (old == null || old.length() == 0) {
+            // Builds before 9.7 used the fixed 100..239 range; clear it once.
+            for (int code = 100; code < 240; code++) cancelOne(context, am, code);
+            return;
+        }
+        for (String s : old.split(",")) {
+            try { cancelOne(context, am, Integer.parseInt(s.trim())); } catch (Exception ignored) { }
+        }
+    }
+
+    private static void cancelOne(Context context, AlarmManager am, int code) {
+        Intent intent = new Intent(context, PrayerAlarmReceiver.class);
+        PendingIntent pi = PendingIntent.getBroadcast(context, code, intent,
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (pi != null) {
+            try { am.cancel(pi); } catch (Throwable ignored) { }
+            pi.cancel();
+        }
     }
 
     /** Morning, evening and sleep reminders, each at the minute the user set, with a sound. */
-    private static void scheduleAdhkar(Context context, AlarmManager am, SharedPreferences prefs, Calendar now) {
+    private static void scheduleAdhkar(Context context, AlarmManager am, SharedPreferences prefs,
+                                       Calendar now, Set<Integer> codes) {
         if (!prefs.getBoolean("adhkar_remind", true)) return;
         String[][] defs = {
                 {"adhkar_t_morning", "5:00", "أذكار الصباح", "ابدأ يومك بذكر الله — افتح نور"},
@@ -169,14 +186,19 @@ class PrayerScheduler {
                 {"adhkar_t_sleep", "21:00", "أذكار النوم", "أذكار النوم قبل أن تنام"},
         };
         for (int k = 0; k < defs.length; k++) {
-            int mins = parseTime(prefs.getString(defs[k][0], defs[k][1]), 300 + k * 360);
-            for (int day = 0; day < 3; day++) {
+            int mins = parseTime(prefs.getString(defs[k][0], defs[k][1]), defs[k][1]);
+            for (int day = 0; day < DAYS_AHEAD; day++) {
                 Calendar date = (Calendar) now.clone();
                 date.add(Calendar.DAY_OF_MONTH, day);
-                scheduleOne(context, am, date, mins, now, 200 + day * 10 + k, false,
-                        defs[k][2], defs[k][3], -1, "adhkar", true);
+                int code = 4000 + day * 10 + k;
+                if (scheduleOne(context, am, date, mins, now, code, false,
+                        defs[k][2], defs[k][3], -1, "adhkar", true)) codes.add(code);
             }
         }
+    }
+
+    static int parseTime(String hhmm, String defHhmm) {
+        return parseTime(hhmm, parseTime(defHhmm, 0));
     }
 
     static int parseTime(String hhmm, int def) {
@@ -187,18 +209,22 @@ class PrayerScheduler {
         } catch (Exception e) { return def; }
     }
 
-    private static void scheduleOne(Context context, AlarmManager am, Calendar date, double minutes,
-                                    Calendar now, int code, boolean silent, String title, String body) {
-        scheduleOne(context, am, date, minutes, now, code, silent, title, body, -1, "time", false);
+    /** True when the system will accept exact alarms from this app right now. */
+    static boolean canExact(AlarmManager am) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try { return am.canScheduleExactAlarms(); } catch (Throwable t) { return false; }
+        }
+        return true;
     }
 
-    private static void scheduleOne(Context context, AlarmManager am, Calendar date, double minutes,
-                                    Calendar now, int code, boolean silent, String title, String body,
-                                    int prayer, String kind, boolean adhkar) {
+    private static boolean scheduleOne(Context context, AlarmManager am, Calendar date, double minutes,
+                                       Calendar now, int code, boolean silent, String title, String body,
+                                       int prayer, String kind, boolean adhkar) {
         Calendar at = (Calendar) date.clone();
-        at.set(Calendar.HOUR_OF_DAY, 0); at.set(Calendar.MINUTE, 0); at.set(Calendar.SECOND, 0);
+        at.set(Calendar.HOUR_OF_DAY, 0); at.set(Calendar.MINUTE, 0);
+        at.set(Calendar.SECOND, 0); at.set(Calendar.MILLISECOND, 0);
         at.add(Calendar.MINUTE, (int) Math.round(minutes));
-        if (at.getTimeInMillis() <= now.getTimeInMillis()) return;
+        if (at.getTimeInMillis() <= now.getTimeInMillis()) return false;
         Intent intent = new Intent(context, PrayerAlarmReceiver.class);
         intent.putExtra("title", title);
         intent.putExtra("body", body);
@@ -209,14 +235,17 @@ class PrayerScheduler {
         PendingIntent pi = PendingIntent.getBroadcast(context, code, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
-            if (Build.VERSION.SDK_INT >= 31 && am.canScheduleExactAlarms()) {
+            if (canExact(am)) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.getTimeInMillis(), pi);
             } else {
+                // Without the exact-alarm permission this may land up to an hour late, and the
+                // adhan service cannot start from the background; the receiver says so.
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.getTimeInMillis(), pi);
             }
-        } catch (Exception ignored) {
-            try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.getTimeInMillis(), pi); }
-            catch (Exception ignored2) {}
+            return true;
+        } catch (Throwable t) {
+            try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at.getTimeInMillis(), pi); return true; }
+            catch (Throwable ignored) { return false; }
         }
     }
 }
