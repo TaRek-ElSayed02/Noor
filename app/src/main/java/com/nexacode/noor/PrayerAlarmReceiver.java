@@ -50,7 +50,7 @@ public class PrayerAlarmReceiver extends BroadcastReceiver {
         }
         if (title == null) title = "حان وقت الصلاة";
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        String channelId = silent ? "prayer_silent" : (adhkar ? "adhkar" : "prayer");
+        String channelId = adhkar ? "adhkar" : (silent ? "prayer_silent" : "prayer");
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(channelId,
                     silent ? "مواقيت الصلاة (صامت)" : (adhkar ? "تذكير الأذكار" : "مواقيت الصلاة"),
@@ -128,7 +128,7 @@ class PrayerScheduler {
 
     /** Morning, evening and sleep reminders, each at the minute the user set, with a sound. */
     private static void scheduleAdhkar(Context context, AlarmManager am, SharedPreferences prefs, Calendar now) {
-        if (!prefs.getBoolean("adhkar_remind", false)) return;
+        if (!prefs.getBoolean("adhkar_remind", true)) return;
         String[][] defs = {
                 {"adhkar_t_morning", "5:00", "أذكار الصباح", "ابدأ يومك بذكر الله — افتح نور"},
                 {"adhkar_t_evening", "17:00", "أذكار المساء", "حان وقت أذكار المساء"},

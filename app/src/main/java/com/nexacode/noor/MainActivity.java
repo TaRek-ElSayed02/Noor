@@ -4227,12 +4227,12 @@ public class MainActivity extends Activity {
 
         LinearLayout rem = card();
         rem.addView(tv("تذكيرات الأذكار", 16, GREEN2, true));
-        final TextView remState = tv(prefs.getBoolean("adhkar_remind", false)
+        final TextView remState = tv(prefs.getBoolean("adhkar_remind", true)
                 ? "التذكيرات مفعّلة: صباح، مساء، نوم" : "التذكيرات مقفولة", 12, MUTED, false);
         rem.addView(remState);
-        final Button remBtn = primaryBtn(prefs.getBoolean("adhkar_remind", false) ? "إيقاف التذكيرات" : "تشغيل التذكيرات");
+        final Button remBtn = primaryBtn(prefs.getBoolean("adhkar_remind", true) ? "إيقاف التذكيرات" : "تشغيل التذكيرات");
         remBtn.setOnClickListener(v -> {
-            boolean now = !prefs.getBoolean("adhkar_remind", false);
+            boolean now = !prefs.getBoolean("adhkar_remind", true);
             prefs.edit().putBoolean("adhkar_remind", now).apply();
             remState.setText(now ? "التذكيرات مفعّلة: صباح، مساء، نوم" : "التذكيرات مقفولة");
             remBtn.setText(now ? "إيقاف التذكيرات" : "تشغيل التذكيرات");
@@ -4260,10 +4260,28 @@ public class MainActivity extends Activity {
                 String t = inputs[k].getText().toString().trim();
                 prefs.edit().putString(times[k][0], t.length() == 0 ? times[k][1] : t).apply();
             }
+            // Saving a time means he wants the reminders, so switch them on with it.
+            prefs.edit().putBoolean("adhkar_remind", true).apply();
+            remState.setText("التذكيرات مفعّلة: صباح، مساء، نوم");
+            remBtn.setText("إيقاف التذكيرات");
             PrayerScheduler.scheduleAll(this);
-            toast("حُفظت الأوقات");
+            toast("حُفظت الأوقات وفُعّلت التذكيرات");
         });
         rem.addView(saveTimes);
+
+        Button testRem = primaryBtn("تجربة التذكير الآن");
+        testRem.setOnClickListener(v -> sendAdhkarTest());
+        rem.addView(testRem);
+        android.app.NotificationManager nm0 = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        boolean notifOn = nm0 == null || nm0.areNotificationsEnabled();
+        if (!notifOn) {
+            TextView warn = tv("الإشعارات مقفولة لنور من إعدادات الموبايل، فلن يظهر أي تذكير حتى تسمح بها.", 12, MUTED, false);
+            warn.setPadding(0, dp(8), 0, 0);
+            rem.addView(warn);
+            Button openNotif = ghostBtn("فتح إعدادات الإشعارات");
+            openNotif.setOnClickListener(v -> open(() -> permissionsView(), "perms"));
+            rem.addView(openNotif);
+        }
         body.addView(rem);
 
         LinearLayout silent = card();
@@ -4293,6 +4311,20 @@ public class MainActivity extends Activity {
         tips.addView(permBtn2);
         body.addView(tips);
         return scroll(page);
+    }
+
+    /** Posts the adhkar reminder through the real path, so he can hear it and see it now. */
+    void sendAdhkarTest() {
+        try {
+            Intent i = new Intent(this, PrayerAlarmReceiver.class);
+            i.putExtra("title", "أذكار الصباح");
+            i.putExtra("body", "تجربة: كده هيوصلك تذكير الأذكار بصوت");
+            i.putExtra("adhkar", true);
+            i.putExtra("silent", false);
+            i.putExtra("kind", "adhkar");
+            sendBroadcast(i);
+            toast("هيظهر التذكير دلوقتي — لو مش ظهر راجع صلاحية الإشعارات");
+        } catch (Throwable t) { toast("تعذّر إرسال التذكير"); }
     }
 
     void pickSound(int prayer) {
